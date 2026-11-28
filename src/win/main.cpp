@@ -85,8 +85,19 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
   f4w::EnsureDirectory(f4w::AppDataDir());
   f4w::EnsureDirectory(f4w::LocalDataDir());
 
-  const std::wstring configPath = f4w::AppDataDir() + L"\\for4er.ini";
-  const std::wstring sessionPath = f4w::LocalDataDir() + L"\\session.ini";
+  // Selftest gets its own config/session so it can mutate settings without touching the
+  // user's real profile.
+  std::wstring configPath = f4w::AppDataDir() + L"\\for4er.ini";
+  std::wstring sessionPath = f4w::LocalDataDir() + L"\\session.ini";
+  if (selftest) {
+    const std::wstring sandbox = f4w::LocalDataDir() + L"\\selftest";
+    f4w::EnsureDirectory(sandbox);
+    configPath = sandbox + L"\\for4er.ini";
+    sessionPath = sandbox + L"\\session.ini";
+    // Start from defaults so the settings round-trip check is meaningful.
+    DeleteFileW(configPath.c_str());
+    DeleteFileW(sessionPath.c_str());
+  }
 
   if (!f4w::FileExists(configPath)) f4w::WriteFileUtf8(configPath, f4::Config::Defaults().Serialize());
 

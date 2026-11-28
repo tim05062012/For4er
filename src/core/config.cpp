@@ -2,16 +2,30 @@
 
 #include <algorithm>
 
+#include "core/search.h"
+#include "core/theme.h"
 #include "core/url.h"
 
 namespace f4 {
 namespace {
 
-bool ParseBool(std::string_view v, bool fallback) {
+bool TryParseBool(std::string_view v, bool* out) {
   std::string s = ToLowerAscii(Trim(v));
-  if (s == "1" || s == "true" || s == "yes" || s == "on") return true;
-  if (s == "0" || s == "false" || s == "no" || s == "off") return false;
-  return fallback;
+  if (s == "1" || s == "true" || s == "yes" || s == "on") {
+    *out = true;
+    return true;
+  }
+  if (s == "0" || s == "false" || s == "no" || s == "off") {
+    *out = false;
+    return true;
+  }
+  return false;
+}
+
+bool ParseBool(std::string_view v, bool fallback) {
+  bool out = fallback;
+  if (!TryParseBool(v, &out)) return fallback;
+  return out;
 }
 
 int ParseInt(std::string_view v, int fallback) {
@@ -104,7 +118,21 @@ Config Config::Parse(std::string_view text, std::vector<std::string>* warnings) 
       else if (e.key == "switch_workspace") c.switchWorkspace = ParseBool(e.value, c.switchWorkspace);
       else if (e.key == "lower_priority") c.lowerPriorityInGameMode = ParseBool(e.value, c.lowerPriorityInGameMode);
       else if (e.key == "poll_ms") c.pollMs = std::clamp(ParseInt(e.value, c.pollMs), 250, 30000);
-      else if (warnings) warnings->push_back("unknown key [browser] " + e.key);
+      else if (e.key == "theme") {
+        if (e.value.empty() || f4::FindTheme(e.value)) {
+          if (!e.value.empty()) c.theme = e.value;
+        } else if (warnings) {
+          warnings->push_back("unknown theme '" + e.value + "', using " + c.theme);
+        }
+      } else if (e.key == "engine") {
+        if (e.value.empty() || f4::FindSearchEngine(e.value)) {
+          if (!e.value.empty()) c.searchEngine = e.value;
+        } else if (warnings) {
+          warnings->push_back("unknown engine '" + e.value + "', using " + c.searchEngine);
+        }
+      } else if (warnings) {
+        warnings->push_back("unknown key [browser] " + e.key);
+      }
     } else if (section == "games") {
       // key = exe pattern, value = optional workspace name
       GameRule rule;
@@ -142,6 +170,8 @@ std::string Config::Serialize() const {
   out += "[browser]\n";
   out += "homepage=" + Escape(homepage) + "\n";
   out += "search=" + Escape(search) + "\n";
+  out += "engine=" + Escape(searchEngine) + "\n";
+  out += "theme=" + Escape(theme) + "\n";
   out += std::string("game_mode=") + (gameMode ? "1" : "0") + "\n";
   out += std::string("suspend_background=") + (suspendBackground ? "1" : "0") + "\n";
   out += std::string("restore_session=") + (restoreSession ? "1" : "0") + "\n";
@@ -170,6 +200,58 @@ Workspace* Config::FindWorkspace(std::string_view name) {
   for (Workspace& w : workspaces)
     if (ToLowerAscii(w.name) == ToLowerAscii(name)) return &w;
   return nullptr;
+}
+
+bool Config::ApplySetting(std::string_view key, std::string_view value, std::string* error) {
+  auto fail = [&](const std::string& message) {
+    if (error) *error = message;
+    return false;
+  };
+  const std::string k(key);
+  const std::string v = Trim(value);
+
+  if (k == "theme") {
+    if (!f4::FindTheme(v)) return fail("unknown theme '" + v + "'");
+    theme = v;
+    return true;
+  }
+  if (k == "engine") {
+    if (!f4::FindSearchEngine(v)) return fail("unknown search engine '" + v + "'");
+    searchEngine = v;
+    return true;
+  }
+  if (k == "homepage") {
+    if (v.empty()) return fail("homepage cannot be empty");
+    homepage = v;
+    return true;
+  }
+  if (k == "search") {
+    if (v.empty()) return fail("search template cannot be empty");
+    search = v;
+    return true;
+  }
+  if (k == "poll_ms") {
+    const int n = ParseInt(v, -1);
+    if (n < 250 || n > 30000) return fail("poll_ms must be between 250 and 30000");
+    pollMs = n;
+    return true;
+  }
+
+  bool* flag = nullptr;
+  if (k == "game_mode") flag = &gameMode;
+  else if (k == "suspend_background") flag = &suspendBackground;
+  else if (k == "restore_session") flag = &restoreSession;
+  else if (k == "dnd") flag = &dndInGameMode;
+  else if (k == "switch_workspace") flag = &switchWorkspace;
+  else if (k == "lower_priority") flag = &lowerPriorityInGameMode;
+  if (flag) {
+    bool parsed = false;
+    if (!TryParseBool(v, &parsed)) return fail("expected a boolean for " + k);
+    *flag = parsed;
+    return true;
+  }
+
+  return fail("unknown setting '" + k + "'");
 }
 
 }  // namespace f4

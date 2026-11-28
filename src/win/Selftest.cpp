@@ -1,6 +1,7 @@
 ﻿#include <cstdio>
 
 #include "core/format.h"
+#include "core/search.h"
 #include "version.h"
 #include "win/MainWindow.h"
 #include "win/Store.h"
@@ -39,12 +40,41 @@ void MainWindow::SelftestTick() {
   }
 
   if (selftestPhase_ == 1) {
-    // Exercise the interactive paths that no pure unit test can reach.
+    // Fire real settings changes through the same web-message path the UI uses, while the
+    // initial tab is still alive, then give the host time to apply and persist them.
+    if (Tab* tab = ActiveTab()) {
+      if (tab->webview) {
+        tab->webview->ExecuteScript(L"chrome.webview.postMessage('f4:set:theme=abyss')", nullptr);
+        tab->webview->ExecuteScript(L"chrome.webview.postMessage('f4:set:engine=google')", nullptr);
+      }
+    }
+    selftestPhase_ = 2;
+    selftestPhaseAt_ = now;
+    return;
+  }
+
+  if (selftestPhase_ == 2) {
+    if (elapsed < 900) return;
+
+    // Measure steady state before the lifecycle churn below distorts the numbers.
+    SampleMetrics();
+
     auto check = [this](bool ok) {
       ++checksTotal_;
       if (ok) ++checksPassed_;
     };
 
+    // Settings round trip: page JS -> postMessage -> ApplySetting -> config file -> theme.
+    check(cfg_.theme == "abyss");
+    check(GetRValue(palette_.accent) == 0x22 && GetGValue(palette_.accent) == 0xD3);
+    check(cfg_.searchEngine == "google");
+    check(f4::EffectiveSearchTemplate(cfg_).find("google.com") != std::string::npos);
+    bool fileOk = false;
+    const std::string saved = ReadFileUtf8(configPath_, &fileOk);
+    check(fileOk && saved.find("theme=abyss") != std::string::npos &&
+          saved.find("engine=google") != std::string::npos);
+
+    // Lifecycle paths that no pure unit test can reach.
     int navigated = 0;
     bool sawTitle = false;
     for (const auto& tab : tabs_) {
@@ -83,14 +113,13 @@ void MainWindow::SelftestTick() {
     check(!gameActive_);
     check(parkedCount_ == 0);
 
-    selftestPhase_ = 2;
+    selftestPhase_ = 3;
     selftestPhaseAt_ = now;
     return;
   }
 
-  if (selftestPhase_ == 2) {
-    if (elapsed < 1000) return;
-    SampleMetrics();
+  if (selftestPhase_ == 3) {
+    if (elapsed < 800) return;
     FinishSelftest(true, checksPassed_ == checksTotal_ ? L"ok" : L"checks-failed");
   }
 }

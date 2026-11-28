@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "core/search.h"
 #include "core/url.h"
 #include "version.h"
 #include "win/InternalPages.h"
@@ -436,7 +437,8 @@ void MainWindow::Navigate(Tab& tab, const std::wstring& url) {
 }
 
 void MainWindow::NavigateAddress(const std::wstring& input) {
-  const f4::AddressTarget target = f4::ResolveAddress(WideToUtf8(input), cfg_.search);
+  const f4::AddressTarget target =
+      f4::ResolveAddress(WideToUtf8(input), f4::EffectiveSearchTemplate(cfg_));
   const std::wstring url = Utf8ToWide(target.url);
   if (Tab* tab = ActiveTab()) Navigate(*tab, url);
   else AddTab(url);
@@ -556,6 +558,13 @@ void MainWindow::OnInternalMessage(uint64_t tabId, const std::wstring& msg) {
     if (Tab* tab = FindTab(tabId)) PushStatsTo(*tab);
     return;
   }
+  if (msg.rfind(L"f4:set:", 0) == 0) {
+    const std::wstring rest = msg.substr(7);
+    const size_t eq = rest.find(L'=');
+    if (eq != std::wstring::npos)
+      ApplySettingFromUi(WideToUtf8(rest.substr(0, eq)), WideToUtf8(rest.substr(eq + 1)), tabId);
+    return;
+  }
   if (msg.rfind(L"f4:search:", 0) == 0) {
     NavigateAddress(msg.substr(10));
     return;
@@ -574,10 +583,13 @@ void MainWindow::OnInternalMessage(uint64_t tabId, const std::wstring& msg) {
     if (ok) {
       std::vector<std::string> warnings;
       cfg_ = f4::Config::Parse(text, &warnings);
+      ApplyTheme();
+      SetTimer(hwnd_, kTimerGame, static_cast<UINT>(cfg_.pollMs), nullptr);
       SetToast(warnings.empty() ? L"Settings reloaded."
                                 : L"Settings reloaded with " + std::to_wstring(warnings.size()) +
                                       L" warning(s).");
       InvalidateChrome();
+      if (Tab* tab = FindTab(tabId)) PostSaved(*tab, "");
     }
     return;
   }

@@ -1,6 +1,8 @@
 # For4er
 
-**A browser for people who play games.** Windows, v1.0.0.
+<img src="assets/for4er.png" width="72" height="72" alt="For4er icon">
+
+**A browser for people who play games.** Windows x64, v1.0.1.
 
 For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
 popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a
@@ -20,6 +22,12 @@ starts — and showing you the megabytes it actually got out of the way.
   - reports how much private memory was kept out of the game when you leave.
 - **Per-game workspaces** — a game can swap in its own tab set (e.g. build guides and
   patch notes) and restore your tabs when it exits.
+- **Themes** — six palettes (Forge, Abyss, Toxic, Ember, Mono, Daylight), applied to the
+  chrome and to the internal pages at once. No animation, no accents per-tab.
+- **Live settings** — `Ctrl+,` opens a settings page that writes `for4er.ini` immediately:
+  theme, search engine, every game-mode toggle.
+- **Search engines** — DuckDuckGo, Google, Bing, Brave, Startpage, Yandex, Ecosia,
+  Wikipedia, or your own template.
 - **Live usage readout** — real numbers from the OS process tree in the toolbar and at
   `for4er://stats`.
 - **Keyboard first** — no mouse required for navigation.
@@ -65,16 +73,19 @@ Package a portable folder:
 cmake --install build --prefix dist
 ```
 
+Releases attach that folder as `for4er-<version>-win64.zip`.
+
 ## Tests
 
 | Suite | Command | Covers |
 | --- | --- | --- |
-| `core` | `build\f4tests.exe` | URL grammar, game matching, game-mode hysteresis, config round-trip, formatting, accounting |
-| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit (11 checks) |
+| `core` | `build\f4tests.exe` | URL grammar, game matching, game-mode hysteresis, config round-trip and settings validation, themes, search engines, formatting, accounting (161 checks) |
+| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip through JS → host → config file (16 checks) |
 
 `--selftest` is the only reliable way to verify UI work without a human: it launches the
 real browser engine, drives it, and writes a JSON report. Exit code `0` means every check
-passed.
+passed. It runs against its own config under `%LOCALAPPDATA%\For4er\selftest` so it never
+touches your profile.
 
 ## Shortcuts
 
@@ -96,13 +107,16 @@ passed.
 
 ## Configuration
 
-`%APPDATA%\For4er\for4er.ini`, created on first run, reloadable from
-`for4er://settings`.
+`%APPDATA%\For4er\for4er.ini`, created on first run. Everything here is also editable from
+`for4er://settings`, which writes the file for you.
 
 ```ini
 [browser]
 homepage=for4er://newtab
-search=https://duckduckgo.com/?q=%s
+theme=forge              # forge | abyss | toxic | ember | mono | daylight
+engine=duckduckgo        # duckduckgo | google | bing | brave | startpage | yandex |
+                         # ecosia | wikipedia | custom
+search=https://duckduckgo.com/?q=%s   # used when engine=custom
 game_mode=1              # auto game detection
 suspend_background=1     # park background tabs while a game runs
 restore_session=1
@@ -131,14 +145,14 @@ repeatedly and samples the OS process tree:
 powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -Runs 3
 ```
 
-Reference machine (Windows, WebView2 158, 2 internal tabs), measured 2026-11-28:
+Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-28 on 1.0.1:
 
 | Metric | Value |
 | --- | --- |
-| First tab ready (`readyMs`) | ~235 ms |
+| First tab ready (`readyMs`) | ~219 ms |
 | Private memory, shell + engine | ~191 MB |
 | Processes | 8 |
-| Shell process alone (no engine) | ~21 MB |
+| Shell process alone (no engine) | ~20 MB |
 
 Definitions: *private* is the summed committed private bytes of For4er's process tree
 (the number the OS charges to the app). *Working set* is also reported by the selftest but
@@ -147,13 +161,14 @@ double-counts shared Chromium pages, so it is not used in the UI.
 ## Architecture
 
 ```
-src/core/    pure C++20, no OS headers — URL grammar, config, game matching,
-             game-mode state machine, accounting. Unit tested.
+src/core/    pure C++20, no OS headers — URL grammar, config + settings validation,
+             themes, search engines, game matching, game-mode state machine, accounting
 src/win/     Win32 shell: window/chrome painting, WebView2 host, process sampling,
-             power/priority, config IO, internal pages, selftest.
-tests/       core tests (dependency free).
-scripts/     build, bench, WebView2 SDK fetch, IID generator.
-vendor/      fetched WebView2 SDK (not committed).
+             power/priority, config IO, internal pages, settings, selftest
+tests/       core tests (dependency free)
+scripts/     build, bench, icon generation, WebView2 SDK fetch, IID generator
+assets/      icon geometry output + resource definition
+vendor/      fetched WebView2 SDK (not committed)
 ```
 
 One `CoreWebView2Controller` per tab, created asynchronously against a single shared
@@ -162,9 +177,10 @@ are throttled by WebView2, and game mode additionally demotes them to the low-me
 
 ## Roadmap
 
-- **1.x, Windows**: downloads UI, history, find-in-page, custom shortcuts, crash recovery.
+- **1.x, Windows**: downloads page, history, find-in-page, crash recovery, custom
+  shortcuts.
 - **Linux**: `src/core/` is already OS-independent. The shell needs a GTK/CEF port; the
-  WebView2 engine does not exist on Linux, so the win shell cannot be reused.
+  WebView2 engine does not exist on Linux, so the Windows shell cannot be reused.
 
 ## Principles
 

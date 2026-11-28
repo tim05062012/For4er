@@ -20,9 +20,11 @@ struct Workspace {
 
 struct Config {
   std::string homepage = "for4er://newtab";
-  std::string search = "https://duckduckgo.com/?q=%s";
+  std::string search = "https://duckduckgo.com/?q=%s";  // used when engine=custom
+  std::string searchEngine = "duckduckgo";
+  std::string theme = "forge";
   bool gameMode = true;
-  bool suspendBackground = true;   // low-memory tier for background tabs
+  bool suspendBackground = true;   // low-memory tier for background tabs while gaming
   bool restoreSession = true;
   bool dndInGameMode = true;       // block notifications while gaming
   bool switchWorkspace = true;     // swap tab sets per game
@@ -36,6 +38,10 @@ struct Config {
   // Tolerant parser: unknown sections/keys are collected into warnings, never fatal.
   static Config Parse(std::string_view text, std::vector<std::string>* warnings = nullptr);
   std::string Serialize() const;
+
+  // Validated mutation used by the settings page. Returns false and fills `error` when
+  // the key is unknown or the value is invalid; the config is left untouched then.
+  bool ApplySetting(std::string_view key, std::string_view value, std::string* error = nullptr);
 
   const Workspace* FindWorkspace(std::string_view name) const;
   Workspace* FindWorkspace(std::string_view name);

@@ -65,3 +65,24 @@ Actions are real: mute tabs, demote background tabs to WebView2's low-memory tie
 the browser's priority and enable EcoQoS, deny notifications. Savings are reported from
 measured private bytes, never from an estimate. A manual override exists
 (`Ctrl+Shift+G`) for games that are not in the list.
+
+## 0006 — Themes, live settings, and named search engines
+
+**Status:** accepted (2026-11-28)
+
+Themes are plain data (`src/core/theme.h`) so palette correctness, hex parsing and defaults
+are unit tested without a window. The Win32 layer only converts `0xRRGGBB` to `COLORREF`
+once, in `MainWindow::ApplyTheme`; paint code reads `palette_` and nothing else.
+
+Settings are not a second config system: the settings page sends `f4:set:key=value`, which
+funnels into `Config::ApplySetting`, the same validated mutation the file parser uses.
+Invalid values are rejected with a message instead of silently persisted.
+
+Search engines are a named table with a `custom` escape hatch. `EffectiveSearchTemplate`
+is the single resolver, so the address bar, the settings page and the new-tab box cannot
+disagree.
+
+Rejected alternatives: JSON settings (parser dependency, no benefit), per-tab themes
+(adds state for no gameplay value), and a separate "settings service" (the shell already
+owns the config).
+

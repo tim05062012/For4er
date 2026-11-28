@@ -64,6 +64,15 @@ class MainWindow {
 
   static constexpr UINT kMsgEnvReady = WM_APP + 1;
   static constexpr UINT kMsgTabReady = WM_APP + 2;
+  static constexpr UINT kTimerGame = 1;
+  static constexpr UINT kTimerMetrics = 2;
+  static constexpr UINT kTimerTick = 3;
+
+  struct Palette {
+    COLORREF bg = 0, chrome = 0, tabActive = 0, tabHover = 0, line = 0;
+    COLORREF text = 0, dim = 0, accent = 0, field = 0, danger = 0;
+    bool dark = true;
+  };
   static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
   static LRESULT CALLBACK EditProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
   LRESULT HandleMessage(UINT, WPARAM, LPARAM);
@@ -122,13 +131,18 @@ class MainWindow {
   void HandleAccelerator(int vk, bool ctrl, bool shift, bool alt, bool* handled);
 
   // --- game mode
-  void OnGameTick();
-  void EnterGameMode(const f4::GameRule& rule);
+  void OnGameTick();  void EnterGameMode(const f4::GameRule& rule);
   void ExitGameMode();
   void ToggleManualGameMode();
   void SampleMetrics();
   void PushStatsTo(Tab& tab);
   void PushStatsToAll();
+
+  // --- settings / theme
+  void ApplyTheme();
+  void SaveConfig();
+  void ApplySettingFromUi(const std::string& key, const std::string& value, uint64_t tabId);
+  void PostSaved(Tab& tab, const std::string& error);
 
   // --- session
   void SaveSession();
@@ -146,6 +160,7 @@ class MainWindow {
   HFONT fontSmall_ = nullptr;
   HBRUSH brushEdit_ = nullptr;
   UINT dpi_ = 96;
+  Palette palette_;
 
   f4::Config cfg_;
   std::wstring configPath_;

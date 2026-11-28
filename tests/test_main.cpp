@@ -8,6 +8,8 @@
 #include "core/format.h"
 #include "core/game.h"
 #include "core/metrics.h"
+#include "core/search.h"
+#include "core/theme.h"
 #include "core/url.h"
 #include "version.h"
 
@@ -201,8 +203,117 @@ void TestConfig() {
   CHECK(!empty.games.empty());
 }
 
-void TestFormatAndMetrics() {
-  GROUP("metrics");
+void TestThemes() {
+  GROUP("themes");
+  uint32_t rgb = 0;
+  CHECK(f4::ParseHexColor("7C5CFF", &rgb));
+  CHECK_EQ(static_cast<long long>(rgb), 0x7C5CFFll);
+  CHECK(f4::ParseHexColor("#0f1115", &rgb));
+  CHECK_EQ(static_cast<long long>(rgb), 0x0F1115ll);
+  CHECK(!f4::ParseHexColor("", &rgb));
+  CHECK(!f4::ParseHexColor("12345", &rgb));
+  CHECK(!f4::ParseHexColor("GGGGGG", &rgb));
+  CHECK(!f4::ParseHexColor("7C5CFF00", &rgb));
+  CHECK_STR(f4::ToHexColor(0x0F1115), "0F1115");
+
+  const f4::Theme* forge = f4::FindTheme("forge");
+  CHECK(forge != nullptr);
+  CHECK_STR(f4::DefaultTheme().id, "forge");
+  CHECK(f4::FindTheme("nope") == nullptr);
+  CHECK(f4::BuiltinThemes().size() >= 5);
+
+  bool hasLight = false;
+  bool hasDark = false;
+  for (const f4::Theme& t : f4::BuiltinThemes()) {
+    if (t.dark) hasDark = true;
+    else hasLight = true;
+    CHECK(t.accent != t.bg);
+    CHECK(!t.id.empty());
+    CHECK(!t.label.empty());
+  }
+  CHECK(hasDark);
+  CHECK(hasLight);
+}
+
+void TestSearchEngines() {
+  GROUP("search");
+  CHECK(f4::SearchEngines().size() >= 5);
+  const f4::SearchEngine* google = f4::FindSearchEngine("google");
+  CHECK(google != nullptr);
+  CHECK(f4::FindSearchEngine("nope") == nullptr);
+  CHECK(f4::FindSearchEngine("custom") != nullptr);
+
+  f4::Config cfg = f4::Config::Defaults();
+  CHECK_STR(cfg.searchEngine, "duckduckgo");
+  CHECK_STR(f4::EffectiveSearchTemplate(cfg), "https://duckduckgo.com/?q=%s");
+
+  cfg.searchEngine = "google";
+  CHECK_STR(f4::EffectiveSearchTemplate(cfg), "https://www.google.com/search?q=%s");
+  auto target = f4::ResolveAddress("best gpu", f4::EffectiveSearchTemplate(cfg));
+  CHECK_STR(target.url, "https://www.google.com/search?q=best%20gpu");
+
+  cfg.searchEngine = "custom";
+  cfg.search = "https://example.org/s?q=%s";
+  CHECK_STR(f4::EffectiveSearchTemplate(cfg), "https://example.org/s?q=%s");
+
+  cfg.searchEngine = "bogus";
+  CHECK_STR(f4::EffectiveSearchTemplate(cfg), "https://example.org/s?q=%s");
+
+  // Parsing keeps valid values and warns on nonsense instead of failing.
+  std::vector<std::string> warnings;
+  f4::Config parsed = f4::Config::Parse("[browser]\ntheme=abyss\nengine=brave\n", &warnings);
+  CHECK_STR(parsed.theme, "abyss");
+  CHECK_STR(parsed.searchEngine, "brave");
+  CHECK(warnings.empty());
+
+  f4::Config bad = f4::Config::Parse("[browser]\ntheme=neon\nengine=altavista\n", &warnings);
+  CHECK_STR(bad.theme, "forge");
+  CHECK_STR(bad.searchEngine, "duckduckgo");
+  CHECK_EQ(static_cast<int>(warnings.size()), 2);
+
+  // Round trip.
+  f4::Config back = f4::Config::Parse(parsed.Serialize());
+  CHECK_STR(back.theme, "abyss");
+  CHECK_STR(back.searchEngine, "brave");
+}
+
+void TestApplySetting() {
+  GROUP("settings");
+  f4::Config cfg = f4::Config::Defaults();
+  std::string error;
+
+  CHECK(cfg.ApplySetting("theme", "toxic", &error));
+  CHECK_STR(cfg.theme, "toxic");
+  CHECK(!cfg.ApplySetting("theme", "neon", &error));
+  CHECK_STR(cfg.theme, "toxic");
+  CHECK(!error.empty());
+
+  CHECK(cfg.ApplySetting("engine", "startpage", &error));
+  CHECK_STR(cfg.searchEngine, "startpage");
+  CHECK(!cfg.ApplySetting("engine", "altavista", &error));
+  CHECK_STR(cfg.searchEngine, "startpage");
+
+  CHECK(cfg.ApplySetting("game_mode", "off", &error));
+  CHECK(!cfg.gameMode);
+  CHECK(cfg.ApplySetting("game_mode", "1", &error));
+  CHECK(cfg.gameMode);
+  CHECK(!cfg.ApplySetting("game_mode", "maybe", &error));
+  CHECK(cfg.gameMode);
+
+  CHECK(cfg.ApplySetting("poll_ms", "900", &error));
+  CHECK_EQ(cfg.pollMs, 900);
+  CHECK(!cfg.ApplySetting("poll_ms", "5", &error));
+  CHECK_EQ(cfg.pollMs, 900);
+
+  CHECK(cfg.ApplySetting("homepage", "for4er://stats", &error));
+  CHECK_STR(cfg.homepage, "for4er://stats");
+  CHECK(!cfg.ApplySetting("homepage", "", &error));
+
+  CHECK(!cfg.ApplySetting("telemetry", "1", &error));
+  CHECK(!error.empty());
+}
+
+void TestFormatAndMetrics() {  GROUP("metrics");
   CHECK_STR(f4::FormatBytes(512), "512 B");
   CHECK_STR(f4::FormatBytes(2048), "2 KB");
   CHECK_STR(f4::FormatBytes(300ull * 1024 * 1024), "300 MB");
@@ -241,6 +352,9 @@ int main() {
   TestGameMatching();
   TestGameModeEngine();
   TestConfig();
+  TestThemes();
+  TestSearchEngines();
+  TestApplySetting();
   TestFormatAndMetrics();
   std::printf("%d checks, %d failure(s)\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

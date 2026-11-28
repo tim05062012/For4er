@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(For4er VERSION 1.0.0 LANGUAGES CXX)
+project(For4er VERSION 1.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,8 @@ add_library(f4core STATIC
   src/core/game.cpp
   src/core/format.cpp
   src/core/metrics.cpp
+  src/core/theme.cpp
+  src/core/search.cpp
 )
 target_include_directories(f4core PUBLIC
   ${F4_SRC_DIR}
@@ -51,6 +53,7 @@ add_executable(for4er WIN32
   src/win/Store.cpp
   src/win/Selftest.cpp
   src/win/Trace.cpp
+  src/win/MainWindow.Settings.cpp
   src/win/WebView2Iids.cpp
 )
 target_include_directories(for4er PRIVATE ${F4_WEBVIEW2_INCLUDE} ${CMAKE_SOURCE_DIR}/assets)

@@ -21,19 +21,6 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"For4erMainWindow";
 
-constexpr COLORREF kBg = RGB(15, 17, 21);
-constexpr COLORREF kChrome = RGB(20, 23, 29);
-constexpr COLORREF kTabActive = RGB(30, 34, 44);
-constexpr COLORREF kTabHover = RGB(24, 28, 36);
-constexpr COLORREF kLine = RGB(38, 44, 58);
-constexpr COLORREF kText = RGB(231, 233, 240);
-constexpr COLORREF kDim = RGB(139, 147, 167);
-constexpr COLORREF kAccent = RGB(124, 92, 255);
-constexpr COLORREF kField = RGB(11, 13, 18);
-constexpr COLORREF kDanger = RGB(255, 92, 122);
-
-enum TimerId { kTimerGame = 1, kTimerMetrics = 2, kTimerTick = 3 };
-
 UINT DpiOf(HWND hwnd) {
   using Fn = UINT(WINAPI*)(HWND);
   auto fn = reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
@@ -124,7 +111,8 @@ void MainWindow::CreateFonts() {
 }
 
 bool MainWindow::CreateNativeWindow() {
-  static HBRUSH bgBrush = CreateSolidBrush(kBg);
+  ApplyTheme();  // palette + edit brush, before anything paints
+
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
   wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
@@ -137,7 +125,7 @@ bool MainWindow::CreateNativeWindow() {
   wc.hIconSm = static_cast<HICON>(LoadImageW(hinst_, MAKEINTRESOURCEW(IDI_FOR4ER), IMAGE_ICON,
                                              GetSystemMetrics(SM_CXSMICON),
                                              GetSystemMetrics(SM_CYSMICON), 0));
-  wc.hbrBackground = bgBrush;
+  wc.hbrBackground = nullptr;
   wc.lpszClassName = kClassName;
   if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
@@ -150,14 +138,10 @@ bool MainWindow::CreateNativeWindow() {
   if (!hwnd_) return false;
 
   dpi_ = DpiOf(hwnd_);
-
-  BOOL dark = TRUE;
-  DwmSetWindowAttribute(hwnd_, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
-  COLORREF caption = kChrome;
-  DwmSetWindowAttribute(hwnd_, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
+  ApplyTheme();  // now that the window exists, also fix the title bar
 
   CreateFonts();
-  brushEdit_ = CreateSolidBrush(kField);
+  brushEdit_ = CreateSolidBrush(palette_.field);
 
   edit_ = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_LEFT, 0, 0,
                           100, 24, hwnd_, reinterpret_cast<HMENU>(100), hinst_, nullptr);
@@ -275,8 +259,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_CTLCOLOREDIT: {
       HDC dc = reinterpret_cast<HDC>(wp);
-      SetTextColor(dc, kText);
-      SetBkColor(dc, kField);
+      SetTextColor(dc, palette_.text);
+      SetBkColor(dc, palette_.field);
       return reinterpret_cast<LRESULT>(brushEdit_);
     }
     case WM_MOUSEMOVE: {
@@ -479,13 +463,13 @@ void MainWindow::Paint() {
   HBITMAP bmp = CreateCompatibleBitmap(dc, std::max(1L, client.right), std::max(1L, client.bottom));
   HGDIOBJ old = SelectObject(mem, bmp);
 
-  FillRectColor(mem, client, kBg);
+  FillRectColor(mem, client, palette_.bg);
   DrawTabStrip(mem);
   DrawToolbar(mem);
   DrawToast(mem);
 
   if (tabs_.empty()) {
-    TextIn(mem, fontBold_, lastError_.empty() ? kDim : kDanger,
+    TextIn(mem, fontBold_, lastError_.empty() ? palette_.dim : palette_.danger,
            lastError_.empty() ? std::wstring(L"Starting For4er...") : lastError_,
            RECT{0, contentRect_.y + S(24), client.right, client.bottom}, DT_CENTER | DT_TOP);
   }
@@ -500,18 +484,18 @@ void MainWindow::Paint() {
 void MainWindow::DrawTabStrip(HDC dc) {
   if (chromeHidden_) return;
   const RECT strip{0, 0, contentRect_.Right(), S(38)};
-  FillRectColor(dc, strip, kChrome);
+  FillRectColor(dc, strip, palette_.chrome);
 
   for (size_t i = 0; i < tabs_.size(); ++i) {
     const Tab& tab = *tabs_[i];
     const bool active = tab.id == activeId_;
     const RECT r = MakeRect(tab.rect.x, tab.rect.y, tab.rect.w, tab.rect.h);
     if (active) {
-      FillRound(dc, r, S(10), kTabActive);
+      FillRound(dc, r, S(10), palette_.tabActive);
       const RECT line = MakeRect(r.left + S(12), r.bottom - S(1), r.right - r.left - S(24), S(2));
-      FillRectColor(dc, line, kAccent);
+      FillRectColor(dc, line, palette_.accent);
     } else if (hoverTab_ == static_cast<int>(i)) {
-      FillRound(dc, r, S(10), kTabHover);
+      FillRound(dc, r, S(10), palette_.tabHover);
     }
 
     RECT textRect = r;
@@ -519,17 +503,17 @@ void MainWindow::DrawTabStrip(HDC dc) {
     textRect.right -= S(34);
     std::wstring title = tab.title.empty() ? L"New tab" : tab.title;
     if (tab.parked) title += L"  |";
-    TextIn(dc, active ? fontBold_ : fontUi_, active ? kText : kDim, title, textRect,
+    TextIn(dc, active ? fontBold_ : fontUi_, active ? palette_.text : palette_.dim, title, textRect,
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     if (hoverClose_ == static_cast<int>(i) || active) {
       const RECT c = MakeRect(tab.closeRect.x, tab.closeRect.y, tab.closeRect.w, tab.closeRect.h);
-      if (hoverClose_ == static_cast<int>(i)) FillRound(dc, c, S(8), kLine);
+      if (hoverClose_ == static_cast<int>(i)) FillRound(dc, c, S(8), palette_.line);
       const int cx = tab.closeRect.x + tab.closeRect.w / 2;
       const int cy = tab.closeRect.y + tab.closeRect.h / 2;
       const int d = S(4);
       HPEN pen = CreatePen(PS_SOLID, std::max(1, S(1)),
-                           hoverClose_ == static_cast<int>(i) ? kText : kDim);
+                           hoverClose_ == static_cast<int>(i) ? palette_.text : palette_.dim);
       HGDIOBJ oldPen = SelectObject(dc, pen);
       MoveToEx(dc, cx - d, cy - d, nullptr);
       LineTo(dc, cx + d, cy + d);
@@ -541,12 +525,12 @@ void MainWindow::DrawTabStrip(HDC dc) {
   }
 
   if (hoverPlus_) FillRound(dc, MakeRect(plusRect_.x, plusRect_.y, plusRect_.w, plusRect_.h),
-                            S(8), kTabHover);
+                            S(8), palette_.tabHover);
   {
     const int cx = plusRect_.x + plusRect_.w / 2;
     const int cy = plusRect_.y + plusRect_.h / 2;
     const int d = S(5);
-    HPEN pen = CreatePen(PS_SOLID, std::max(1, S(1)), hoverPlus_ ? kText : kDim);
+    HPEN pen = CreatePen(PS_SOLID, std::max(1, S(1)), hoverPlus_ ? palette_.text : palette_.dim);
     HGDIOBJ oldPen = SelectObject(dc, pen);
     MoveToEx(dc, cx - d, cy, nullptr);
     LineTo(dc, cx + d, cy);
@@ -556,13 +540,13 @@ void MainWindow::DrawTabStrip(HDC dc) {
     DeleteObject(pen);
   }
 
-  FillRectColor(dc, MakeRect(0, strip.bottom - 1, strip.right, 1), kLine);
+  FillRectColor(dc, MakeRect(0, strip.bottom - 1, strip.right, 1), palette_.line);
 }
 
 void MainWindow::DrawButton(HDC dc, int which, const Rect& r, bool enabled) {
   const RECT box = MakeRect(r.x, r.y, r.w, r.h);
-  if (hoverBtn_ == which && enabled) FillRound(dc, box, S(8), kTabHover);
-  const COLORREF color = enabled ? kText : kLine;
+  if (hoverBtn_ == which && enabled) FillRound(dc, box, S(8), palette_.tabHover);
+  const COLORREF color = enabled ? palette_.text : palette_.line;
   HPEN pen = CreatePen(PS_SOLID, std::max(1, S(2)), color);
   HGDIOBJ oldPen = SelectObject(dc, pen);
   HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
@@ -613,7 +597,7 @@ void MainWindow::DrawButton(HDC dc, int which, const Rect& r, bool enabled) {
 void MainWindow::DrawToolbar(HDC dc) {
   if (chromeHidden_) return;
   const RECT bar{0, S(38), contentRect_.Right(), contentRect_.y - (toastOn_ ? S(28) : 0)};
-  FillRectColor(dc, bar, kChrome);
+  FillRectColor(dc, bar, palette_.chrome);
 
   Tab* tab = ActiveTab();
   bool canBack = false, canForward = false;
@@ -630,37 +614,37 @@ void MainWindow::DrawToolbar(HDC dc) {
   DrawButton(dc, kHome, btnRect_[kHome], true);
 
   const RECT field = MakeRect(addressRect_.x, addressRect_.y, addressRect_.w, addressRect_.h);
-  FillRound(dc, field, S(9), kField);
+  FillRound(dc, field, S(9), palette_.field);
   const bool editing = edit_ && GetFocus() == edit_;
-  StrokeRound(dc, field, S(9), editing ? kAccent : kLine, std::max(1, S(1)));
+  StrokeRound(dc, field, S(9), editing ? palette_.accent : palette_.line, std::max(1, S(1)));
 
   const RECT pill = MakeRect(gameRect_.x, gameRect_.y, gameRect_.w, gameRect_.h);
   if (gameActive_) {
     FillRound(dc, pill, S(9), RGB(38, 30, 64));
-    StrokeRound(dc, pill, S(9), kAccent, std::max(1, S(1)));
+    StrokeRound(dc, pill, S(9), palette_.accent, std::max(1, S(1)));
     TextIn(dc, fontSmall_, RGB(190, 176, 255), L"GAME", pill,
            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
   } else {
-    if (hoverGame_) FillRound(dc, pill, S(9), kTabHover);
-    StrokeRound(dc, pill, S(9), kLine, 1);
-    TextIn(dc, fontSmall_, kDim, L"GAME", pill, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (hoverGame_) FillRound(dc, pill, S(9), palette_.tabHover);
+    StrokeRound(dc, pill, S(9), palette_.line, 1);
+    TextIn(dc, fontSmall_, palette_.dim, L"GAME", pill, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
   }
 
   std::wstring hud = Utf8ToWide(f4::FormatBytes(metrics_.privateBytes)) + L"  |  " +
                      Utf8ToWide(f4::FormatPercent(metrics_.cpuPercent));
   if (parkedCount_ > 0) hud += L"  |  " + std::to_wstring(parkedCount_) + L" parked";
-  TextIn(dc, fontSmall_, kDim, hud, MakeRect(hudRect_.x, hudRect_.y, hudRect_.w, hudRect_.h),
+  TextIn(dc, fontSmall_, palette_.dim, hud, MakeRect(hudRect_.x, hudRect_.y, hudRect_.w, hudRect_.h),
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-  FillRectColor(dc, MakeRect(0, bar.bottom - 1, bar.right, 1), kLine);
+  FillRectColor(dc, MakeRect(0, bar.bottom - 1, bar.right, 1), palette_.line);
 }
 
 void MainWindow::DrawToast(HDC dc) {
   if (!toastOn_ || chromeHidden_) return;
   const RECT r = MakeRect(0, toastRect_.y, toastRect_.Right(), toastRect_.h);
-  FillRectColor(dc, r, kTabActive);
-  FillRectColor(dc, MakeRect(0, r.top, S(3), r.bottom - r.top), kAccent);
-  TextIn(dc, fontUi_, kText, toastText_,
+  FillRectColor(dc, r, palette_.tabActive);
+  FillRectColor(dc, MakeRect(0, r.top, S(3), r.bottom - r.top), palette_.accent);
+  TextIn(dc, fontUi_, palette_.text, toastText_,
          MakeRect(S(14), r.top, r.right - S(20), r.bottom - r.top),
          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }

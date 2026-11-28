@@ -18,9 +18,10 @@ constexpr const wchar_t* kBrowserArgs =
     L"--disable-features=msEdgeSidebarV2,msWebOOUI,msPdfOOUI"
     L" --no-first-run --disable-sync";
 
-class EnvOptions : public ICoreWebView2EnvironmentOptions {
+class EnvOptions final : public ICoreWebView2EnvironmentOptions {
  public:
   explicit EnvOptions(std::wstring args) : args_(std::move(args)) {}
+  ~EnvOptions() = default;
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
     if (!ppv) return E_POINTER;

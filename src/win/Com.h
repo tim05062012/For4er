@@ -79,9 +79,10 @@ template <class IFace, class F, class Signature>
 class HandlerImpl;
 
 template <class IFace, class F, class... A>
-class HandlerImpl<IFace, F, HRESULT (STDMETHODCALLTYPE IFace::*)(A...)> : public IFace {
+class HandlerImpl<IFace, F, HRESULT (STDMETHODCALLTYPE IFace::*)(A...)> final : public IFace {
  public:
   HandlerImpl(const GUID& iid, F fn) : iid_(iid), fn_(std::move(fn)) {}
+  ~HandlerImpl() = default;
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
     if (!ppv) return E_POINTER;
