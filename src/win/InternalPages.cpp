@@ -108,7 +108,8 @@ q.addEventListener('keydown', e => {
 }
 
 std::wstring Settings(const f4::Config& cfg, const std::wstring& configPath,
-                      const std::wstring& engineVersion) {
+                      const std::wstring& engineVersion, bool portable,
+                      const std::wstring& dataRoot) {
   std::wstring body = ThemeStyle(cfg) + L"<h1>Settings</h1>";
 
   body += L"<h2>Appearance</h2><div class=\"card\"><div class=\"row\">"
@@ -156,9 +157,12 @@ std::wstring Settings(const f4::Config& cfg, const std::wstring& configPath,
           L"style=\"width:110px\" value=\"" +
           std::to_wstring(cfg.pollMs) + L"\"></div></div>";
 
-  body += L"<h2>Config file</h2><div class=\"card\"><div class=\"row\">"
+  body += L"<h2>Config file</h2><div class=\"card\">";
+  body += L"<div class=\"row\"><span class=\"k\">Mode</span><span class=\"v\">" +
+          std::wstring(portable ? L"Portable" : L"Installed") + L"</span></div>";
+  body += L"<div class=\"row\"><span class=\"k\">Data folder</span>"
           L"<span class=\"v\" style=\"word-break:break-all\">" +
-          EscapeHtml(configPath) + L"</span></div></div>";
+          EscapeHtml(dataRoot.empty() ? configPath : dataRoot) + L"</span></div></div>";
   body += L"<p><button id=\"openconfig\">Open config file</button> "
           L"<button id=\"reload\">Reload from disk</button></p>";
   body += L"<div id=\"status\" class=\"status muted\">Changes save immediately.</div>";
@@ -250,8 +254,9 @@ post('f4:stats');
 
 std::wstring BuildInternalPage(const std::string& page, const f4::Config& cfg,
                                const std::wstring& configPath, const std::wstring& engineVersion,
-                               const std::wstring& version) {
-  if (page == "settings") return Settings(cfg, configPath, engineVersion);
+                               const std::wstring& version, bool portable,
+                               const std::wstring& dataRoot) {
+  if (page == "settings") return Settings(cfg, configPath, engineVersion, portable, dataRoot);
   if (page == "about") return About(cfg, version, engineVersion);
   if (page == "stats") return Stats(cfg);
   return NewTab(cfg);

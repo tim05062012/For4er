@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(For4er VERSION 1.0.1 LANGUAGES CXX)
+project(For4er VERSION 1.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,7 @@ add_library(f4core STATIC
   src/core/metrics.cpp
   src/core/theme.cpp
   src/core/search.cpp
+  src/core/paths.cpp
 )
 target_include_directories(f4core PUBLIC
   ${F4_SRC_DIR}
@@ -76,6 +77,32 @@ if(WIN32)
     COMPILE_FLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/src/win")
 endif()
 
+# ---------------------------------------------------------------- setup / installer
+if(WIN32)
+  set(SETUP_PAYLOAD_RC ${CMAKE_BINARY_DIR}/setup_payload.rc)
+  file(WRITE ${SETUP_PAYLOAD_RC}
+    "#include <windows.h>\n"
+    "201 RCDATA \"${CMAKE_BINARY_DIR}/for4er.exe\"\n"
+    "202 RCDATA \"${CMAKE_BINARY_DIR}/WebView2Loader.dll\"\n")
+
+  add_executable(for4er_setup WIN32
+    src/setup/Setup.cpp
+    ${SETUP_PAYLOAD_RC}
+    ${CMAKE_BINARY_DIR}/for4er.rc
+  )
+  add_dependencies(for4er_setup for4er)
+  set_target_properties(for4er_setup PROPERTIES OUTPUT_NAME "For4erSetup")
+  target_include_directories(for4er_setup PRIVATE
+    ${CMAKE_BINARY_DIR}/generated
+    ${CMAKE_SOURCE_DIR}/src
+  )
+  target_link_libraries(for4er_setup PRIVATE
+    shell32 ole32 uuid advapi32 comctl32 user32 gdi32
+  )
+  target_compile_definitions(for4er_setup PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(for4er_setup PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-unknown-pragmas)
+endif()
+
 # ---------------------------------------------------------------- tests
 enable_testing()
 add_executable(f4tests tests/test_main.cpp)
@@ -87,9 +114,25 @@ if(WIN32 AND TARGET for4er)
   add_test(NAME browser_selftest
            COMMAND for4er --selftest ${CMAKE_BINARY_DIR}/selftest.json)
   set_tests_properties(browser_selftest PROPERTIES TIMEOUT 120)
+
+  if(TARGET for4er_setup)
+    add_test(NAME setup_roundtrip
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
+                     ${CMAKE_SOURCE_DIR}/scripts/test-install.ps1
+                     -Setup $<TARGET_FILE:for4er_setup>)
+    set_tests_properties(setup_roundtrip PROPERTIES TIMEOUT 120)
+  endif()
+
+  add_test(NAME portable_paths
+           COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
+                   ${CMAKE_SOURCE_DIR}/scripts/test-portable.ps1
+                   -Binary $<TARGET_FILE:for4er>
+                   -Loader ${F4_WEBVIEW2_DLL})
+  set_tests_properties(portable_paths PROPERTIES TIMEOUT 120)
 endif()
 
 # ---------------------------------------------------------------- install
 install(TARGETS for4er RUNTIME DESTINATION .)
 install(FILES ${F4_WEBVIEW2_DLL} DESTINATION .)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/assets/for4er.portable DESTINATION .)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/README.md DESTINATION . OPTIONAL)

@@ -5,13 +5,14 @@
 #include <cstdio>
 
 #include "win/Store.h"
+#include "win/Trace.h"
 
 namespace f4w {
 
 void Trace(const std::string& line) {
   SYSTEMTIME st{};
   GetLocalTime(&st);
-  const std::wstring path = LocalDataDir() + L"\\trace.log";
+  const std::wstring path = Paths().trace;
   FILE* f = _wfopen(path.c_str(), L"ab");
   if (!f) return;
   char stamp[64];

@@ -9,6 +9,7 @@ namespace f4w {
 // window.chrome.webview.postMessage("f4:...").
 std::wstring BuildInternalPage(const std::string& page, const f4::Config& cfg,
                                const std::wstring& configPath, const std::wstring& engineVersion,
-                               const std::wstring& version);
+                               const std::wstring& version, bool portable = false,
+                               const std::wstring& dataRoot = L"");
 
 }  // namespace f4w

@@ -1,12 +1,18 @@
 #pragma once
 #include <string>
 
+#include "core/paths.h"
+
 namespace f4w {
 
 std::wstring ExeDir();
-std::wstring AppDataDir();     // %APPDATA%\For4er
-std::wstring LocalDataDir();   // %LOCALAPPDATA%\For4er
-std::wstring UserDataDir();    // WebView2 profile root
+std::wstring TempDir();
+
+// Resolves config/session/profile locations. Portable mode is on when a
+// `for4er.portable` marker sits next to the executable, or when overrideRoot is given
+// (used by the selftest to keep its state out of the real profile).
+void InitPaths(const std::wstring& overrideRoot = L"");
+const f4::AppPaths& Paths();
 
 bool EnsureDirectory(const std::wstring& path);
 bool FileExists(const std::wstring& path);

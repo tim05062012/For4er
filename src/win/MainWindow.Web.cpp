@@ -51,11 +51,11 @@ void MainWindow::CreateEnvironment() {
         return S_OK;
       });
 
-  HRESULT hr = api_.CreateEnvironment(UserDataDir(), envHandler_);
+  HRESULT hr = api_.CreateEnvironment(Paths().userData, envHandler_);
   {
     char buf[160];
     std::snprintf(buf, sizeof(buf), "CreateEnvironment hr=0x%08lX userData=%s",
-                  static_cast<unsigned long>(hr), WideToUtf8(UserDataDir()).c_str());
+                  static_cast<unsigned long>(hr), WideToUtf8(Paths().userData).c_str());
     Trace(buf);
   }
   if (FAILED(hr)) {
@@ -428,7 +428,8 @@ void MainWindow::Navigate(Tab& tab, const std::wstring& url) {
   const std::string utf8 = WideToUtf8(url);
   if (f4::IsInternalUrl(utf8)) {
     std::wstring html = BuildInternalPage(f4::InternalPage(utf8), cfg_, configPath_,
-                                          api_.RuntimeVersion(), Utf8ToWide(FOR4ER_VERSION));
+                                          api_.RuntimeVersion(), Utf8ToWide(FOR4ER_VERSION),
+                                          Paths().portable, Paths().dataRoot);
     tab.webview->NavigateToString(html.c_str());
   } else {
     tab.webview->Navigate(url.c_str());

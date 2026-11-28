@@ -53,12 +53,15 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
   int argc = 0;
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   bool selftest = false;
+  bool showPaths = false;
   std::wstring selftestPath = L"selftest.json";
   for (int i = 1; i < argc; ++i) {
     const std::wstring arg = argv[i];
     if (arg == L"--selftest") {
       selftest = true;
       if (i + 1 < argc) selftestPath = argv[i + 1];
+    } else if (arg == L"--paths") {
+      showPaths = true;
     } else if (arg == L"--version") {
       PrintToConsole(std::wstring(L"For4er ") + f4w::Utf8ToWide(FOR4ER_VERSION));
       if (argv) LocalFree(argv);
@@ -67,6 +70,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
       PrintToConsole(L"For4er " + f4w::Utf8ToWide(FOR4ER_VERSION) +
                      L"\n  for4er.exe                 launch\n"
                      L"  for4er.exe --selftest out  headless verification, writes JSON\n"
+                     L"  for4er.exe --paths         show storage locations (portable vs installed)\n"
                      L"  for4er.exe --version       print version");
       if (argv) LocalFree(argv);
       return 0;
@@ -82,18 +86,27 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
   INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES};
   InitCommonControlsEx(&icc);
 
-  f4w::EnsureDirectory(f4w::AppDataDir());
-  f4w::EnsureDirectory(f4w::LocalDataDir());
-
-  // Selftest gets its own config/session so it can mutate settings without touching the
-  // user's real profile.
-  std::wstring configPath = f4w::AppDataDir() + L"\\for4er.ini";
-  std::wstring sessionPath = f4w::LocalDataDir() + L"\\session.ini";
   if (selftest) {
-    const std::wstring sandbox = f4w::LocalDataDir() + L"\\selftest";
-    f4w::EnsureDirectory(sandbox);
-    configPath = sandbox + L"\\for4er.ini";
-    sessionPath = sandbox + L"\\session.ini";
+    // Keep test state out of the real profile (and out of a portable install).
+    f4w::InitPaths(f4w::TempDir() + L"\\For4er-selftest");
+  } else {
+    f4w::InitPaths();
+  }
+
+  const f4::AppPaths& paths = f4w::Paths();
+  f4w::EnsureDirectory(paths.dataRoot);
+
+  if (showPaths) {
+    PrintToConsole(std::wstring(L"mode=") + (paths.portable ? L"portable" : L"installed") +
+                   L"\ndata=" + paths.dataRoot + L"\nconfig=" + paths.config +
+                   L"\nsession=" + paths.session + L"\nuserData=" + paths.userData);
+    CoUninitialize();
+    return 0;
+  }
+
+  std::wstring configPath = paths.config;
+  std::wstring sessionPath = paths.session;
+  if (selftest) {
     // Start from defaults so the settings round-trip check is meaningful.
     DeleteFileW(configPath.c_str());
     DeleteFileW(sessionPath.c_str());

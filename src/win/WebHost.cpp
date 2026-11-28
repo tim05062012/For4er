@@ -120,7 +120,7 @@ HRESULT WebView2Api::CreateEnvironment(
     const std::wstring& userDataDir,
     ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* handler) {
   if (!createEnv_) return E_FAIL;
-  EnsureDirectory(LocalDataDir());
+  EnsureDirectory(Paths().dataRoot);
   EnsureDirectory(userDataDir);
   auto* options = new EnvOptions(kBrowserArgs);
   const HRESULT hr = createEnv_(nullptr, userDataDir.c_str(), options, handler);

@@ -1,0 +1,6 @@
+Portable mode.
+
+This file tells For4er to keep its configuration, session and Chromium profile in
+the "data" folder next to for4er.exe instead of the usual AppData locations.
+
+Delete this file to switch the same copy back to the installed (per-user) layout.

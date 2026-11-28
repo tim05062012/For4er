@@ -8,6 +8,7 @@
 #include "core/format.h"
 #include "core/game.h"
 #include "core/metrics.h"
+#include "core/paths.h"
 #include "core/search.h"
 #include "core/theme.h"
 #include "core/url.h"
@@ -58,6 +59,16 @@ void Fail(const char* expr, const char* file, int line, const std::string& detai
   } while (0)
 
 #define GROUP(name) g_group = name
+
+#define CHECK_WSTR(a, b)                                                \
+  do {                                                                  \
+    ++g_checks;                                                         \
+    std::wstring va = (a);                                              \
+    std::wstring vb = (b);                                              \
+    if (va != vb)                                                       \
+      Fail(#a " == " #b, __FILE__, __LINE__,                            \
+           "got [" + std::string(va.begin(), va.end()) + "]");          \
+  } while (0)
 
 void TestUrl() {
   GROUP("url");
@@ -313,6 +324,31 @@ void TestApplySetting() {
   CHECK(!error.empty());
 }
 
+void TestPaths() {
+  GROUP("paths");
+  // Installed: roaming for config, local for session/profile.
+  auto installed = f4::ResolvePaths(L"C:\\Apps\\For4er", L"C:\\Users\\u\\AppData\\Roaming",
+                                    L"C:\\Users\\u\\AppData\\Local", false);
+  CHECK(!installed.portable);
+  CHECK_WSTR(installed.config, L"C:\\Users\\u\\AppData\\Roaming\\For4er\\for4er.ini");
+  CHECK_WSTR(installed.session, L"C:\\Users\\u\\AppData\\Local\\For4er\\session.ini");
+  CHECK_WSTR(installed.userData, L"C:\\Users\\u\\AppData\\Local\\For4er\\WebView2");
+  CHECK_WSTR(installed.trace, L"C:\\Users\\u\\AppData\\Roaming\\For4er\\trace.log");
+
+  // Portable: everything under the executable folder.
+  auto portable = f4::ResolvePaths(L"D:\\Games\\For4er", L"C:\\r", L"C:\\l", true);
+  CHECK(portable.portable);
+  CHECK_WSTR(portable.dataRoot, L"D:\\Games\\For4er\\data");
+  CHECK_WSTR(portable.config, L"D:\\Games\\For4er\\data\\for4er.ini");
+  CHECK_WSTR(portable.session, L"D:\\Games\\For4er\\data\\session.ini");
+  CHECK_WSTR(portable.userData, L"D:\\Games\\For4er\\data\\WebView2");
+
+  // Trailing separators and forward slashes must not double up.
+  auto trimmed = f4::ResolvePaths(L"D:/Games/For4er/", L"C:\\r\\", L"C:\\l\\", true);
+  CHECK_WSTR(trimmed.dataRoot, L"D:/Games/For4er\\data");
+  CHECK_WSTR(trimmed.config, L"D:/Games/For4er\\data\\for4er.ini");
+}
+
 void TestFormatAndMetrics() {  GROUP("metrics");
   CHECK_STR(f4::FormatBytes(512), "512 B");
   CHECK_STR(f4::FormatBytes(2048), "2 KB");
@@ -355,6 +391,7 @@ int main() {
   TestThemes();
   TestSearchEngines();
   TestApplySetting();
+  TestPaths();
   TestFormatAndMetrics();
   std::printf("%d checks, %d failure(s)\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

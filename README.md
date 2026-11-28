@@ -2,7 +2,7 @@
 
 <img src="assets/for4er.png" width="72" height="72" alt="For4er icon">
 
-**A browser for people who play games.** Windows x64, v1.0.1.
+**A browser for people who play games.** Windows x64, v1.0.2.
 
 For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
 popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a
@@ -60,27 +60,52 @@ cmake --build build -j 8
 ctest --test-dir build --output-on-failure
 ```
 
-## Run
+## Install or run
+
+Releases ship two ways to use For4er.
+
+**Installer** — `For4erSetup-<version>.exe`
+
+- per-user install to `%LOCALAPPDATA%\Programs\For4er`; no admin prompt, no UAC
+- Start Menu shortcut, optional desktop shortcut, entry in Settings → Apps
+- uninstall from there, or:
+  ```powershell
+  & "$env:LOCALAPPDATA\Programs\For4er\For4erSetup.exe" --uninstall
+  ```
+- settings and history survive an uninstall; add `--purge` to remove
+  `%APPDATA%\For4er` and `%LOCALAPPDATA%\For4er` as well
+
+**Portable** — `for4er-<version>-win64.zip`
+
+- unzip anywhere and run `for4er.exe`
+- the `for4er.portable` marker next to the exe makes config, session and the Chromium
+  profile live in `data\` beside it, so the folder travels on a USB stick
+- delete the folder to remove it; nothing is written to AppData
+
+Both builds are unsigned, so SmartScreen may warn on first launch.
+
+Run from a local build:
 
 ```powershell
 .\build\for4er.exe
+.\build\for4er.exe --paths     # shows portable vs installed storage locations
 .\build\for4er.exe --version
 ```
 
-Package a portable folder:
+Package the portable folder:
 
 ```powershell
 cmake --install build --prefix dist
 ```
 
-Releases attach that folder as `for4er-<version>-win64.zip`.
-
 ## Tests
 
 | Suite | Command | Covers |
 | --- | --- | --- |
-| `core` | `build\f4tests.exe` | URL grammar, game matching, game-mode hysteresis, config round-trip and settings validation, themes, search engines, formatting, accounting (161 checks) |
+| `core` | `build\f4tests.exe` | URL grammar, game matching, game-mode hysteresis, config round-trip and settings validation, themes, search engines, storage paths, formatting, accounting (173 checks) |
 | `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip through JS → host → config file (16 checks) |
+| `setup_roundtrip` | `scripts\test-install.ps1` | Silent install into a temp dir, file layout, running `--version`, silent uninstall cleanup |
+| `portable_paths` | `scripts\test-portable.ps1` | Marker file switches storage to `<exe>\data`; without it, AppData is used |
 
 `--selftest` is the only reliable way to verify UI work without a human: it launches the
 real browser engine, drives it, and writes a JSON report. Exit code `0` means every check
@@ -145,11 +170,11 @@ repeatedly and samples the OS process tree:
 powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -Runs 3
 ```
 
-Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-28 on 1.0.1:
+Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-28 on 1.0.2:
 
 | Metric | Value |
 | --- | --- |
-| First tab ready (`readyMs`) | ~219 ms |
+| First tab ready (`readyMs`) | ~235 ms |
 | Private memory, shell + engine | ~191 MB |
 | Processes | 8 |
 | Shell process alone (no engine) | ~20 MB |
@@ -165,9 +190,11 @@ src/core/    pure C++20, no OS headers — URL grammar, config + settings valida
              themes, search engines, game matching, game-mode state machine, accounting
 src/win/     Win32 shell: window/chrome painting, WebView2 host, process sampling,
              power/priority, config IO, internal pages, settings, selftest
+src/setup/   per-user installer/uninstaller (silent mode used by ctest)
 tests/       core tests (dependency free)
-scripts/     build, bench, icon generation, WebView2 SDK fetch, IID generator
-assets/      icon geometry output + resource definition
+scripts/     build, bench, icon generation, WebView2 SDK fetch, IID generator,
+             install/portable integration tests
+assets/      icon geometry output, resource definition, portable marker
 vendor/      fetched WebView2 SDK (not committed)
 ```
 

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-For4er — a browser for gamers. v1.0.1, Windows x64. Native Win32 shell + WebView2
+For4er — a browser for gamers. v1.0.2, Windows x64. Native Win32 shell + WebView2
 (Chromium) rendering. Not CEF: see `docs/DECISIONS.md` (no MSVC on the build host, and the
 WebView2 runtime is already present, so the binary stays ~0.4 MB).
 
@@ -31,7 +31,11 @@ powershell -ExecutionPolicy Bypass -File scripts\make-icon.ps1     # regenerate 
 `--selftest` launches Chromium, opens tabs, verifies navigation, tab lifecycle, game-mode
 enter/exit, and the settings round-trip (JS → host → config file → palette). 16 checks; it
 writes JSON and exits 0 only if all pass. `ctest` runs it as `browser_selftest`. It uses its
-own config under `%LOCALAPPDATA%\For4er\selftest`, so it can mutate settings safely.
+own storage under `%TEMP%\For4er-selftest`, so it can mutate settings safely.
+
+`ctest` runs four suites: `core`, `browser_selftest`, `setup_roundtrip` (silent install +
+uninstall into a temp dir) and `portable_paths` (marker file switches storage to
+`<exe>\data`). A change is not done until all four pass.
 
 ## Toolchain gotchas
 
@@ -46,6 +50,10 @@ own config under `%LOCALAPPDATA%\For4er\selftest`, so it can mutate settings saf
   (it re-encodes and mangles non-ASCII UI strings); use the editor tools.
 - The icon is compiled in: `assets/for4er.rc.in` is configured into the build tree with an
   absolute path to `assets/for4er.ico`, and `src/win/Resources.h` holds `IDI_FOR4ER`.
+- The installer embeds the built binary and loader as RCDATA. `setup_payload.rc` is
+  generated at configure time with **numeric** ids and `#include <windows.h>`; an
+  identifier name or a missing windows.h turns RCDATA into a string-typed resource that
+  `FindResourceW(..., RT_RCDATA)` will never find.
 
 ## WebView2 specifics that cost hours
 
@@ -98,15 +106,30 @@ own config under `%LOCALAPPDATA%\For4er\selftest`, so it can mutate settings saf
   produced them. Private bytes (committed) are the user-facing number; working set
   double-counts shared Chromium pages and is debug-only.
 
+## Distribution
+
+- Two modes, one binary: installed (per-user, AppData) and portable (`for4er.portable`
+  marker next to the exe → everything under `<exe>\data`). Path logic is
+  `f4::ResolvePaths` in `src/core/paths.cpp`; never compute AppData paths inline.
+- `For4erSetup.exe` is the installer and the uninstaller. It installs to
+  `%LOCALAPPDATA%\Programs\For4er`, writes the HKCU uninstall entry and Start Menu
+  shortcut. It copies itself into the install dir, so uninstall must hand off to a temp
+  copy (an executable cannot delete its own directory).
+- Silent flags exist for tests: `--silent --dir <path> --no-shortcuts --no-registry`,
+  plus `--uninstall` and `--purge`.
+
 ## Releasing
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test
 cmake --install build --prefix dist
-Compress-Archive dist\for4er.exe,dist\WebView2Loader.dll,dist\README.md dist\for4er-<ver>-win64.zip -Force
+Compress-Archive dist\for4er.exe,dist\WebView2Loader.dll,dist\README.md,dist\for4er.portable `
+  dist\for4er-<ver>-win64.zip -Force
+Copy-Item build\For4erSetup.exe dist\For4erSetup-<ver>.exe
 git add -A; git commit -m "..."
 git tag v<ver>; git push origin main --tags
-gh release create v<ver> dist\for4er-<ver>-win64.zip --title "For4er <ver>" --notes-file dist\release-notes.md
+gh release create v<ver> dist\for4er-<ver>-win64.zip dist\For4erSetup-<ver>.exe `
+  --title "For4er <ver>" --notes-file dist\release-notes.md
 ```
 
 The repository contains source only: `build/`, `dist/`, `vendor/webview2/` and
@@ -114,13 +137,14 @@ The repository contains source only: `build/`, `dist/`, `vendor/webview2/` and
 
 ## Layout
 
-- `src/core/` — url, config (+ `ApplySetting`), theme, search, game matching + game-mode
-  state machine, format, metrics
+- `src/core/` — url, config (+ `ApplySetting`), theme, search, paths, game matching +
+  game-mode state machine, format, metrics
 - `src/win/` — `main.cpp` entry, `MainWindow*.cpp` (chrome/tabs/web/game/settings),
   `WebHost` (loader + env options), `ProcStats`, `Power`, `Store`, `InternalPages`,
   `Trace`, `Selftest`
+- `src/setup/` — installer/uninstaller
 - `tests/` — dependency-free core tests
-- `scripts/` — build, bench, icon, SDK fetch, IID generator
+- `scripts/` — build, bench, icon, SDK fetch, IID generator, install/portable tests
 - Runtime data: `%APPDATA%\For4er\for4er.ini`, `%LOCALAPPDATA%\For4er\session.ini`,
   `%LOCALAPPDATA%\For4er\WebView2`, diagnostics in `%LOCALAPPDATA%\For4er\trace.log`
 - Linux: not implemented. `src/core/` is portable; the Windows shell is not reusable

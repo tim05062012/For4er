@@ -86,3 +86,23 @@ Rejected alternatives: JSON settings (parser dependency, no benefit), per-tab th
 (adds state for no gameplay value), and a separate "settings service" (the shell already
 owns the config).
 
+## 0007 — Distribution: per-user installer + portable marker
+
+**Status:** accepted (2026-11-28)
+
+Two modes, one binary:
+
+- **Installed**: `For4erSetup.exe` copies the payload to `%LOCALAPPDATA%\Programs\For4er`,
+  writes a HKCU uninstall entry and a Start Menu shortcut. Per-user means no UAC prompt and
+  no admin rights, which matters on locked-down gaming PCs.
+- **Portable**: a `for4er.portable` marker next to the exe redirects config, session and
+  the Chromium profile into `<exe>\data`, so the folder can live on a USB stick.
+
+Rejected: MSI (needs WiX/signing tooling and admin for machine-wide install), NSIS/Inno
+(another external build dependency for a 1.2 MB installer), and machine-wide installs
+(require elevation and break portable expectations). The installer embeds the payload as
+RCDATA, so it is a single file with no side-car assets.
+
+Uninstall keeps user data by default; `--purge` is explicit. The uninstaller hands off to
+a temp copy because Windows will not let a running executable delete its own directory.
+
