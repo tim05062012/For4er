@@ -1,0 +1,247 @@
+// Minimal dependency-free test runner: `f4tests` exits non-zero on failure.
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "core/config.h"
+#include "core/format.h"
+#include "core/game.h"
+#include "core/metrics.h"
+#include "core/url.h"
+#include "version.h"
+
+namespace {
+int g_checks = 0;
+int g_failures = 0;
+const char* g_group = "";
+
+void Fail(const char* expr, const char* file, int line, const std::string& detail) {
+  ++g_failures;
+  std::printf("FAIL [%s] %s:%d: %s%s%s\n", g_group, file, line, expr, detail.empty() ? "" : " -> ",
+              detail.c_str());
+}
+
+#define CHECK(cond)                                                     \
+  do {                                                                  \
+    ++g_checks;                                                         \
+    if (!(cond)) Fail(#cond, __FILE__, __LINE__, std::string());        \
+  } while (0)
+
+#define CHECK_EQ(a, b)                                                  \
+  do {                                                                  \
+    ++g_checks;                                                         \
+    auto va = (a);                                                      \
+    auto vb = (b);                                                      \
+    if (!(va == vb)) {                                                  \
+      std::string d = "got [" + std::to_string(va) + "] want [" + std::to_string(vb) + "]"; \
+      Fail(#a " == " #b, __FILE__, __LINE__, d);                        \
+    }                                                                   \
+  } while (0)
+
+#define CHECK_STR(a, b)                                                 \
+  do {                                                                  \
+    ++g_checks;                                                         \
+    std::string va = (a);                                               \
+    std::string vb = (b);                                               \
+    if (va != vb) Fail(#a " == " #b, __FILE__, __LINE__, "got [" + va + "] want [" + vb + "]"); \
+  } while (0)
+
+#define CHECK_NEAR(a, b, eps)                                           \
+  do {                                                                  \
+    ++g_checks;                                                         \
+    double va = (a);                                                    \
+    double vb = (b);                                                    \
+    if (std::fabs(va - vb) > (eps)) Fail(#a " ~= " #b, __FILE__, __LINE__, "got " + std::to_string(va)); \
+  } while (0)
+
+#define GROUP(name) g_group = name
+
+void TestUrl() {
+  GROUP("url");
+  CHECK(f4::LooksLikeUrl("example.com"));
+  CHECK(f4::LooksLikeUrl("https://example.com"));
+  CHECK(f4::LooksLikeUrl("localhost:8080"));
+  CHECK(f4::LooksLikeUrl("127.0.0.1"));
+  CHECK(f4::LooksLikeUrl("192.168.1.20/admin"));
+  CHECK(f4::LooksLikeUrl("for4er://stats"));
+  CHECK(f4::LooksLikeUrl("file:///C:/x.txt"));
+  CHECK(!f4::LooksLikeUrl("hello world"));
+  CHECK(!f4::LooksLikeUrl("how to aim better"));
+  CHECK(!f4::LooksLikeUrl("привет мир"));
+  CHECK(!f4::LooksLikeUrl(""));
+
+  CHECK_STR(f4::NormalizeTypedUrl("example.com"), "https://example.com");
+  CHECK_STR(f4::NormalizeTypedUrl("localhost:8080"), "http://localhost:8080");
+  CHECK_STR(f4::NormalizeTypedUrl("10.0.0.5:3000/x"), "http://10.0.0.5:3000/x");
+  CHECK_STR(f4::NormalizeTypedUrl("https://a.b/c"), "https://a.b/c");
+
+  CHECK_STR(f4::PercentEncodeQuery("a b&c=d"), "a%20b%26c%3Dd");
+  CHECK_STR(f4::PercentEncodeQuery("cs2"), "cs2");
+  CHECK_STR(f4::BuildSearchUrl("https://d/?q=%s", "a b"), "https://d/?q=a%20b");
+  CHECK_STR(f4::BuildSearchUrl("https://d/?q=", "x"), "https://d/?q=x");
+
+  auto t1 = f4::ResolveAddress("  example.com/a b  ", "https://s/?q=%s");
+  CHECK(t1.kind == f4::AddressKind::Search);
+
+  auto t2 = f4::ResolveAddress("for4er://newtab", "https://s/?q=%s");
+  CHECK(t2.kind == f4::AddressKind::Internal);
+  CHECK_STR(t2.url, "for4er://newtab");
+  CHECK_STR(f4::InternalPage("for4er://Stats/"), "stats");
+  CHECK_STR(f4::InternalPage("for4er://"), "newtab");
+  CHECK_STR(f4::InternalPage("https://x"), "");
+
+  auto t3 = f4::ResolveAddress("", "https://s/?q=%s");
+  CHECK(t3.kind == f4::AddressKind::Internal);
+
+  auto t4 = f4::ResolveAddress("best gpu 2026", "https://s/?q=%s");
+  CHECK(t4.kind == f4::AddressKind::Search);
+  CHECK_STR(t4.url, "https://s/?q=best%20gpu%202026");
+}
+
+void TestGameMatching() {
+  GROUP("game-match");
+  CHECK(f4::GlobMatch("cs2.exe", "CS2.exe"));
+  CHECK(f4::GlobMatch("*.exe", "anything.exe"));
+  CHECK(f4::GlobMatch("VAL*.exe", "valorant-win64-shipping.exe"));
+  CHECK(f4::GlobMatch("a?c.exe", "abc.exe"));
+  CHECK(!f4::GlobMatch("a?c.exe", "ac.exe"));
+  CHECK(!f4::GlobMatch("cs2.exe", "cs3.exe"));
+  CHECK(f4::GlobMatch("*", ""));
+  CHECK(!f4::GlobMatch("", "x"));
+
+  auto cfg = f4::Config::Defaults();
+  const f4::GameRule* r = f4::MatchProcess(cfg.games, "VALORANT-Win64-Shipping.exe");
+  CHECK(r != nullptr);
+  CHECK_STR(r ? r->workspace : "", "Valorant");
+  CHECK(f4::MatchProcess(cfg.games, "explorer.exe") == nullptr);
+  CHECK(f4::MatchProcess(cfg.games, "") == nullptr);
+}
+
+void TestGameModeEngine() {
+  GROUP("game-mode");
+  auto cfg = f4::Config::Defaults();
+  const f4::GameRule* cs = f4::MatchProcess(cfg.games, "cs2.exe");
+  const f4::GameRule* val = f4::MatchProcess(cfg.games, "valorant.exe");
+  CHECK(cs && val);
+
+  f4::GameModeEngine engine(2, 3);
+  CHECK(engine.Observe(cs) == f4::GameModeEngine::Transition::None);
+  CHECK(!engine.active());
+  CHECK(engine.Observe(cs) == f4::GameModeEngine::Transition::Entered);
+  CHECK(engine.active());
+
+  // One frame of alt-tab must not drop game mode.
+  CHECK(engine.Observe(nullptr) == f4::GameModeEngine::Transition::None);
+  CHECK(engine.Observe(nullptr) == f4::GameModeEngine::Transition::None);
+  CHECK(engine.active());
+  CHECK(engine.Observe(nullptr) == f4::GameModeEngine::Transition::Exited);
+  CHECK(!engine.active());
+
+  // Switching directly between games keeps mode on but reports the new game.
+  engine.Observe(cs);
+  CHECK(engine.Observe(cs) == f4::GameModeEngine::Transition::Entered);
+  CHECK(engine.Observe(val) == f4::GameModeEngine::Transition::Entered);
+  CHECK_STR(engine.current().workspace, "Valorant");
+
+  engine.Reset();
+  CHECK(!engine.active());
+  CHECK(engine.Observe(nullptr) == f4::GameModeEngine::Transition::None);
+
+  // Flapping detections before the threshold never activate.
+  f4::GameModeEngine jitter(2, 2);
+  jitter.Observe(cs);
+  jitter.Observe(nullptr);
+  jitter.Observe(cs);
+  CHECK(!jitter.active());
+  CHECK(jitter.Observe(cs) == f4::GameModeEngine::Transition::Entered);
+}
+
+void TestConfig() {
+  GROUP("config");
+  f4::Config c = f4::Config::Defaults();
+  CHECK(!c.games.empty());
+  CHECK_STR(c.search, "https://duckduckgo.com/?q=%s");
+
+  std::vector<std::string> warnings;
+  f4::Config parsed = f4::Config::Parse(
+      "# comment\n"
+      "[browser]\n"
+      "homepage = for4er://about \n"
+      "game_mode=yes\n"
+      "poll_ms=50\n"
+      "nonsense=1\n"
+      "[games]\n"
+      "mygame.exe=Gaming\n"
+      "[workspace:Gaming]\n"
+      "tab=https://a.com\n"
+      "tab=https://b.com\n",
+      &warnings);
+  CHECK_STR(parsed.homepage, "for4er://about");
+  CHECK(parsed.gameMode);
+  CHECK_EQ(parsed.pollMs, 250);  // clamped
+  CHECK_EQ(static_cast<int>(parsed.games.size()), 1);
+  CHECK_STR(parsed.games[0].workspace, "Gaming");
+  CHECK(!warnings.empty());
+
+  const f4::Workspace* ws = parsed.FindWorkspace("gaming");
+  CHECK(ws != nullptr);
+  CHECK_EQ(static_cast<int>(ws ? ws->tabs.size() : 0), 2);
+
+  // Round trip keeps games and workspaces.
+  f4::Config back = f4::Config::Parse(parsed.Serialize());
+  CHECK_EQ(static_cast<int>(back.games.size()), 1);
+  const f4::Workspace* ws2 = back.FindWorkspace("Gaming");
+  CHECK(ws2 && ws2->tabs.size() == 2);
+  CHECK(back.gameMode);
+  CHECK_EQ(back.pollMs, parsed.pollMs);
+
+  // Empty file still yields the default game list, not an empty one.
+  f4::Config empty = f4::Config::Parse("");
+  CHECK(!empty.games.empty());
+}
+
+void TestFormatAndMetrics() {
+  GROUP("metrics");
+  CHECK_STR(f4::FormatBytes(512), "512 B");
+  CHECK_STR(f4::FormatBytes(2048), "2 KB");
+  CHECK_STR(f4::FormatBytes(300ull * 1024 * 1024), "300 MB");
+  CHECK_STR(f4::FormatPercent(12.345), "12.3%");
+  CHECK_STR(f4::FormatPercent(-3), "0.0%");
+
+  std::vector<f4::ProcSample> procs = {
+      {100 * 1024 * 1024ull, 50 * 1024 * 1024ull, 10'000'000},
+      {24 * 1024 * 1024ull, 8 * 1024 * 1024ull, 5'000'000},
+  };
+  // 15ms of CPU over 1000ms => 1.5%
+  auto s = f4::Aggregate(procs, 0, 10'000'000);
+  CHECK_EQ(s.processCount, 2);
+  CHECK_EQ(static_cast<long long>(s.workingSetBytes), static_cast<long long>(124ull * 1024 * 1024));
+  CHECK_NEAR(s.cpuPercent, 150.0, 0.001);
+
+  // Only the delta since the previous sample counts.
+  auto s2 = f4::Aggregate(procs, 5'000'000, 10'000'000);
+  CHECK_NEAR(s2.cpuPercent, 100.0, 0.001);
+  // A CPU counter that appears to go backwards must not produce negative usage.
+  auto s3 = f4::Aggregate(procs, 99'000'000, 10'000'000);
+  CHECK_NEAR(s3.cpuPercent, 0.0, 0.001);
+  CHECK_NEAR(f4::Aggregate(procs, 0, 0).cpuPercent, 0.0, 0.001);
+
+  f4::Savings sv{1000, 400, 6};
+  CHECK_EQ(static_cast<long long>(f4::FreedBytes(sv)), 600);
+  CHECK_NEAR(f4::FreedPercent(sv), 60.0, 0.001);
+  CHECK_EQ(static_cast<long long>(f4::FreedBytes({400, 1000, 0})), 0);
+}
+
+}  // namespace
+
+int main() {
+  std::printf("For4er %s core tests\n", FOR4ER_VERSION);
+  TestUrl();
+  TestGameMatching();
+  TestGameModeEngine();
+  TestConfig();
+  TestFormatAndMetrics();
+  std::printf("%d checks, %d failure(s)\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}

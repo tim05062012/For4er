@@ -1,0 +1,7 @@
+#pragma once
+// Generated from src/core/version.h.in by CMake. Do not edit the build copy.
+#define FOR4ER_PRODUCT "For4er"
+#define FOR4ER_VERSION "@PROJECT_VERSION@"
+#define FOR4ER_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define FOR4ER_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define FOR4ER_VERSION_PATCH @PROJECT_VERSION_PATCH@

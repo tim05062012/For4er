@@ -1,0 +1,9 @@
+build/
+.cache/
+dist/
+vendor/webview2/
+selftest.json
+bench/results.json
+*.log
+*.obj
+*.o

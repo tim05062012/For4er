@@ -1,0 +1,4 @@
+#include <windows.h>
+#include "Resources.h"
+
+IDI_FOR4ER ICON "@CMAKE_CURRENT_SOURCE_DIR@/assets/for4er.ico"

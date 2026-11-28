@@ -1,0 +1,710 @@
+#include <objbase.h>
+
+#include <algorithm>
+#include <cstdio>
+
+#include "core/url.h"
+#include "version.h"
+#include "win/InternalPages.h"
+#include "win/MainWindow.h"
+#include "win/Store.h"
+#include "win/Text.h"
+#include "win/Trace.h"
+#include "win/WebView2Iids.h"
+
+namespace f4w {
+namespace {
+
+template <class Sender, class Handler, class F>
+void AddHandler(Sender* sender,
+                HRESULT (STDMETHODCALLTYPE Sender::*add)(Handler*, EventRegistrationToken*),
+                const GUID& iid, F&& fn) {
+  Handler* handler = MakeHandler<Handler>(iid, std::forward<F>(fn));
+  EventRegistrationToken token{};
+  (sender->*add)(handler, &token);
+  handler->Release();
+}
+
+ComPtr<ICoreWebView2_4> AsV4(ICoreWebView2* wv) {
+  ComPtr<ICoreWebView2_4> out;
+  if (wv) wv->QueryInterface(iid::ICoreWebView2_4, reinterpret_cast<void**>(out.GetAddressOf()));
+  return out;
+}
+
+}  // namespace
+
+void MainWindow::CreateEnvironment() {
+  std::wstring error;
+  if (!api_.Load(&error)) {
+    lastError_ = L"WebView2 runtime missing.\nInstall Microsoft Edge WebView2 Runtime, then restart.";
+    if (selftest_) FinishSelftest(false, L"webview2-loader-missing");
+    InvalidateChrome();
+    return;
+  }
+
+  envHandler_ = MakeHandler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+      iid::ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
+      [this](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
+        if (env) env->AddRef();
+        PostMessageW(hwnd_, kMsgEnvReady, static_cast<WPARAM>(hr), reinterpret_cast<LPARAM>(env));
+        return S_OK;
+      });
+
+  HRESULT hr = api_.CreateEnvironment(UserDataDir(), envHandler_);
+  {
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "CreateEnvironment hr=0x%08lX userData=%s",
+                  static_cast<unsigned long>(hr), WideToUtf8(UserDataDir()).c_str());
+    Trace(buf);
+  }
+  if (FAILED(hr)) {
+    wchar_t buf[128];
+    swprintf(buf, 128, L"Could not start the browser engine (0x%08lX).",
+             static_cast<unsigned long>(hr));
+    lastError_ = buf;
+    if (selftest_) FinishSelftest(false, L"environment-create-failed");
+    InvalidateChrome();
+  }
+}
+
+void MainWindow::OnEnvironmentReady(HRESULT hr, ICoreWebView2Environment* env) {
+  {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "OnEnvironmentReady hr=0x%08lX env=%p",
+                  static_cast<unsigned long>(hr), static_cast<void*>(env));
+    Trace(buf);
+  }
+  if (envHandler_) {
+    envHandler_->Release();
+    envHandler_ = nullptr;
+  }
+  if (FAILED(hr) || !env) {
+    wchar_t buf[160];
+    swprintf(buf, 160, L"Browser engine failed to start (0x%08lX).",
+             static_cast<unsigned long>(hr));
+    lastError_ = buf;
+    if (selftest_) FinishSelftest(false, L"environment-callback-failed");
+    InvalidateChrome();
+    return;
+  }
+  env_ = env;
+  envReady_ = true;
+
+  if (selftest_) {
+    AddTab(L"for4er://newtab", false);
+    AddTab(L"for4er://stats", false);
+    AddTab(L"for4er://about", false);
+    SelectTab(0);
+    UpdateWindowTitle();
+    InvalidateChrome();
+    return;
+  }
+
+  std::vector<std::wstring> urls;
+  if (cfg_.restoreSession) urls = LoadSession();
+  if (urls.empty()) urls.push_back(Utf8ToWide(cfg_.homepage));
+  for (const std::wstring& url : urls) AddTab(url, false);
+  if (!tabs_.empty()) SelectTab(0);
+
+  UpdateWindowTitle();
+  InvalidateChrome();
+}
+
+// ------------------------------------------------------------------ tabs
+
+MainWindow::Tab* MainWindow::FindTab(uint64_t id) {
+  for (auto& tab : tabs_)
+    if (tab->id == id) return tab.get();
+  return nullptr;
+}
+
+MainWindow::Tab* MainWindow::ActiveTab() { return FindTab(activeId_); }
+
+int MainWindow::IndexOf(uint64_t id) const {
+  for (size_t i = 0; i < tabs_.size(); ++i)
+    if (tabs_[i]->id == id) return static_cast<int>(i);
+  return -1;
+}
+
+std::vector<std::wstring> MainWindow::TabUrls() const {
+  std::vector<std::wstring> urls;
+  for (const auto& tab : tabs_)
+    if (!tab->url.empty()) urls.push_back(tab->url);
+  return urls;
+}
+
+void MainWindow::AddTab(const std::wstring& url, bool activate) {
+  auto tab = std::make_shared<Tab>();
+  tab->id = nextTabId_++;
+  tab->url = url;
+  tab->title = L"New tab";
+  const std::string utf8 = WideToUtf8(url);
+  if (f4::IsInternalUrl(utf8)) {
+    const std::string page = f4::InternalPage(utf8);
+    if (page == "settings") tab->title = L"Settings";
+    else if (page == "about") tab->title = L"About For4er";
+    else if (page == "stats") tab->title = L"Live usage";
+  }
+  tabs_.push_back(tab);
+  createQueue_.push_back(tab->id);
+  if (activate) activeId_ = tab->id;
+  Layout();
+  InvalidateChrome();
+  PumpTabQueue();
+}
+
+void MainWindow::ReplaceTabs(const std::vector<std::wstring>& urls) {
+  CloseAllTabs();
+  std::vector<std::wstring> list = urls;
+  if (list.empty()) list.push_back(Utf8ToWide(cfg_.homepage));
+  for (size_t i = 0; i < list.size(); ++i) AddTab(list[i], i == 0);
+  if (!tabs_.empty()) SelectTab(0);
+}
+
+void MainWindow::PumpTabQueue() {
+  if (creatingTab_ || !envReady_ || createQueue_.empty()) return;
+  const uint64_t id = createQueue_.front();
+  createQueue_.pop_front();
+
+  if (!FindTab(id)) {
+    PumpTabQueue();
+    return;
+  }
+
+  creatingTab_ = true;
+  if (controllerHandler_) {
+    controllerHandler_->Release();
+    controllerHandler_ = nullptr;
+  }
+  controllerHandler_ = MakeHandler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+      iid::ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
+      [this, id](HRESULT hr, ICoreWebView2Controller* controller) -> HRESULT {
+        if (controller) controller->AddRef();
+        PostMessageW(hwnd_, kMsgTabReady, static_cast<WPARAM>(id),
+                     reinterpret_cast<LPARAM>(controller));
+        return S_OK;
+      });
+
+  HRESULT hr = env_->CreateCoreWebView2Controller(hwnd_, controllerHandler_);
+  if (FAILED(hr)) {
+    creatingTab_ = false;
+    wchar_t buf[128];
+    swprintf(buf, 128, L"Tab failed to open (0x%08lX).", static_cast<unsigned long>(hr));
+    lastError_ = buf;
+    InvalidateChrome();
+  }
+}
+
+void MainWindow::OnControllerReady(uint64_t id, ICoreWebView2Controller* controller) {
+  if (controllerHandler_) {
+    controllerHandler_->Release();
+    controllerHandler_ = nullptr;
+  }
+  creatingTab_ = false;
+
+  Tab* tab = FindTab(id);
+  if (!tab) {
+    if (controller) controller->Close();
+    PumpTabQueue();
+    return;
+  }
+  if (!controller) {
+    PumpTabQueue();
+    return;
+  }
+
+  tab->controller = controller;
+  controller->get_CoreWebView2(tab->webview.GetAddressOf());
+  if (tab->webview) {
+    ICoreWebView2* raw = nullptr;
+    if (SUCCEEDED(tab->webview->QueryInterface(iid::ICoreWebView2_19, reinterpret_cast<void**>(&raw))) &&
+        raw) {
+      tab->web19.Attach(static_cast<ICoreWebView2_19*>(raw));
+    }
+    raw = nullptr;
+    if (SUCCEEDED(tab->webview->QueryInterface(iid::ICoreWebView2_8, reinterpret_cast<void**>(&raw))) &&
+        raw) {
+      tab->web8.Attach(static_cast<ICoreWebView2_8*>(raw));
+    }
+    WireTab(id);
+    tab->ready = true;
+    Navigate(*tab, tab->url);
+  }
+
+  controller->put_Bounds(Rc(contentRect_));
+  if (firstReadyMs_ < 0) firstReadyMs_ = static_cast<int>(GetTickCount64() - createdAt_);
+  RefreshTabVisibility();
+  Layout();
+  ApplyBounds();
+  UpdateAddressBar();
+  PumpTabQueue();
+}
+
+void MainWindow::WireTab(uint64_t id) {
+  Tab* tab = FindTab(id);
+  if (!tab || !tab->webview) return;
+  ICoreWebView2* wv = tab->webview.Get();
+  ICoreWebView2Controller* ctrl = tab->controller.Get();
+
+  if (ICoreWebView2Settings* settings = nullptr;
+      SUCCEEDED(wv->get_Settings(&settings)) && settings) {
+    settings->put_IsStatusBarEnabled(FALSE);
+    settings->put_AreDevToolsEnabled(TRUE);
+    settings->put_AreDefaultContextMenusEnabled(TRUE);
+    settings->put_IsZoomControlEnabled(TRUE);
+    settings->Release();
+  }
+
+  AddHandler(wv, &ICoreWebView2::add_DocumentTitleChanged,
+             iid::ICoreWebView2DocumentTitleChangedEventHandler,
+             [this, id](ICoreWebView2*, IUnknown*) -> HRESULT {
+               Tab* t = FindTab(id);
+               if (!t) return S_OK;
+               LPWSTR title = nullptr;
+               if (SUCCEEDED(t->webview->get_DocumentTitle(&title)) && title) {
+                 t->title = title;
+                 CoTaskMemFree(title);
+               }
+               if (id == activeId_) UpdateWindowTitle();
+               InvalidateChrome();
+               return S_OK;
+             });
+
+  AddHandler(wv, &ICoreWebView2::add_SourceChanged, iid::ICoreWebView2SourceChangedEventHandler,
+             [this, id](ICoreWebView2*, ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
+               Tab* t = FindTab(id);
+               if (!t) return S_OK;
+               LPWSTR uri = nullptr;
+               if (SUCCEEDED(t->webview->get_Source(&uri)) && uri) {
+                 t->url = uri;
+                 CoTaskMemFree(uri);
+               }
+               if (id == activeId_) UpdateAddressBar();
+               return S_OK;
+             });
+
+  AddHandler(wv, &ICoreWebView2::add_NavigationStarting,
+             iid::ICoreWebView2NavigationStartingEventHandler,
+             [this, id](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*) -> HRESULT {
+               if (Tab* t = FindTab(id)) {
+                 t->loading = true;
+                 if (id == activeId_ && toastOn_ && !gameActive_) {
+                   toastOn_ = false;
+                   Layout();
+                   ApplyBounds();
+                 }
+               }
+               InvalidateChrome();
+               return S_OK;
+             });
+
+  AddHandler(wv, &ICoreWebView2::add_NavigationCompleted,
+             iid::ICoreWebView2NavigationCompletedEventHandler,
+             [this, id](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+               Tab* t = FindTab(id);
+               if (!t) return S_OK;
+               t->loading = false;
+               t->navigated = true;
+               if (id == activeId_) UpdateAddressBar();
+               InvalidateChrome();
+               return S_OK;
+             });
+
+  AddHandler(wv, &ICoreWebView2::add_NewWindowRequested,
+             iid::ICoreWebView2NewWindowRequestedEventHandler,
+             [this](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+               LPWSTR uri = nullptr;
+               if (args && SUCCEEDED(args->get_Uri(&uri)) && uri) {
+                 AddTab(uri, true);
+                 CoTaskMemFree(uri);
+                 args->put_Handled(TRUE);
+               }
+               return S_OK;
+             });
+
+  AddHandler(wv, &ICoreWebView2::add_ContainsFullScreenElementChanged,
+             iid::ICoreWebView2ContainsFullScreenElementChangedEventHandler,
+             [this](ICoreWebView2* sender, IUnknown*) -> HRESULT {
+               BOOL full = FALSE;
+               if (sender) sender->get_ContainsFullScreenElement(&full);
+               const bool wantHidden = full != FALSE;
+               if (wantHidden != chromeHidden_) {
+                 chromeHidden_ = wantHidden;
+                 Layout();
+                 ApplyBounds();
+                 InvalidateChrome();
+               }
+               return S_OK;
+             });
+
+  AddHandler(wv, &ICoreWebView2::add_PermissionRequested,
+             iid::ICoreWebView2PermissionRequestedEventHandler,
+             [this](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* args) -> HRESULT {
+               if (!args) return S_OK;
+               COREWEBVIEW2_PERMISSION_KIND kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+               args->get_PermissionKind(&kind);
+               if (gameActive_ && cfg_.dndInGameMode &&
+                   kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS) {
+                 args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+               }
+               return S_OK;
+             });
+
+  AddHandler(wv, &ICoreWebView2::add_ProcessFailed,
+             iid::ICoreWebView2ProcessFailedEventHandler,
+             [this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
+               SetToast(L"A tab stopped responding and was recovered.");
+               return S_OK;
+             });
+
+  AddHandler(wv, &ICoreWebView2::add_WebMessageReceived,
+             iid::ICoreWebView2WebMessageReceivedEventHandler,
+             [this, id](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+               LPWSTR message = nullptr;
+               if (args && SUCCEEDED(args->TryGetWebMessageAsString(&message)) && message) {
+                 OnInternalMessage(id, message);
+                 CoTaskMemFree(message);
+               }
+               return S_OK;
+             });
+
+  if (ctrl) {
+    AddHandler(ctrl, &ICoreWebView2Controller::add_AcceleratorKeyPressed,
+               iid::ICoreWebView2AcceleratorKeyPressedEventHandler,
+               [this](ICoreWebView2Controller*,
+                      ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
+                 if (!args) return S_OK;
+                 COREWEBVIEW2_KEY_EVENT_KIND kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                 args->get_KeyEventKind(&kind);
+                 if (kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP ||
+                     kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_UP)
+                   return S_OK;
+                 UINT vk = 0;
+                 args->get_VirtualKey(&vk);
+                 const bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                 const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                 const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+                 bool handled = false;
+                 HandleAccelerator(static_cast<int>(vk), ctrlDown, shift, alt, &handled);
+                 if (handled) args->put_Handled(TRUE);
+                 return S_OK;
+               });
+  }
+
+  if (ComPtr<ICoreWebView2_4> wv4 = AsV4(wv)) {
+    AddHandler(wv4.Get(), &ICoreWebView2_4::add_DownloadStarting,
+               iid::ICoreWebView2DownloadStartingEventHandler,
+               [this](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* args) -> HRESULT {
+                 if (gameActive_ && cfg_.dndInGameMode) return S_OK;
+                 LPWSTR path = nullptr;
+                 if (args && SUCCEEDED(args->get_ResultFilePath(&path)) && path) {
+                   std::wstring file(path);
+                   CoTaskMemFree(path);
+                   const size_t slash = file.find_last_of(L"\\/");
+                   SetToast(L"Downloading " +
+                            (slash == std::wstring::npos ? file : file.substr(slash + 1)));
+                 }
+                 return S_OK;
+               });
+  }
+
+  ComPtr<ICoreWebView2_24> wv24;
+  if (SUCCEEDED(wv->QueryInterface(iid::ICoreWebView2_24,
+                                   reinterpret_cast<void**>(wv24.GetAddressOf()))) &&
+      wv24) {
+    AddHandler(wv24.Get(), &ICoreWebView2_24::add_NotificationReceived,
+               iid::ICoreWebView2NotificationReceivedEventHandler,
+               [this](ICoreWebView2*, ICoreWebView2NotificationReceivedEventArgs* args) -> HRESULT {
+                 if (args && gameActive_ && cfg_.dndInGameMode) args->put_Handled(TRUE);
+                 return S_OK;
+               });
+  }
+}
+
+void MainWindow::Navigate(Tab& tab, const std::wstring& url) {
+  tab.url = url;
+  if (!tab.webview) return;
+  const std::string utf8 = WideToUtf8(url);
+  if (f4::IsInternalUrl(utf8)) {
+    std::wstring html = BuildInternalPage(f4::InternalPage(utf8), cfg_, configPath_,
+                                          api_.RuntimeVersion(), Utf8ToWide(FOR4ER_VERSION));
+    tab.webview->NavigateToString(html.c_str());
+  } else {
+    tab.webview->Navigate(url.c_str());
+  }
+  UpdateAddressBar();
+}
+
+void MainWindow::NavigateAddress(const std::wstring& input) {
+  const f4::AddressTarget target = f4::ResolveAddress(WideToUtf8(input), cfg_.search);
+  const std::wstring url = Utf8ToWide(target.url);
+  if (Tab* tab = ActiveTab()) Navigate(*tab, url);
+  else AddTab(url);
+}
+
+void MainWindow::SelectTab(size_t index) {
+  if (index >= tabs_.size()) return;
+  activeId_ = tabs_[index]->id;
+  RefreshTabVisibility();
+  Layout();
+  ApplyBounds();
+  UpdateAddressBar();
+  UpdateWindowTitle();
+  InvalidateChrome();
+}
+
+void MainWindow::CloseTab(uint64_t id) {
+  const int index = IndexOf(id);
+  if (index < 0) return;
+  if (tabs_[index]->controller) tabs_[index]->controller->Close();
+  tabs_.erase(tabs_.begin() + index);
+  createQueue_.erase(std::remove(createQueue_.begin(), createQueue_.end(), id), createQueue_.end());
+
+  if (activeId_ == id) {
+    activeId_ = 0;
+    if (!tabs_.empty())
+      activeId_ = tabs_[std::min<size_t>(static_cast<size_t>(index), tabs_.size() - 1)]->id;
+    else
+      AddTab(Utf8ToWide(cfg_.homepage));
+  }
+  RefreshTabVisibility();
+  Layout();
+  ApplyBounds();
+  UpdateAddressBar();
+  UpdateWindowTitle();
+  InvalidateChrome();
+}
+
+void MainWindow::CloseAllTabs() {
+  for (auto& tab : tabs_)
+    if (tab->controller) tab->controller->Close();
+  tabs_.clear();
+  createQueue_.clear();
+  activeId_ = 0;
+  creatingTab_ = false;
+}
+
+void MainWindow::RefreshTabVisibility() {
+  for (auto& tab : tabs_) {
+    if (!tab->controller) continue;
+    tab->controller->put_IsVisible(tab->id == activeId_ ? TRUE : FALSE);
+  }
+
+  // Game mode is the only time we park tabs: the active tab stays hot, the rest drop
+  // to the low-memory tier and get muted so they cannot fight game audio.
+  const bool park = gameActive_ && cfg_.suspendBackground;
+  parkedCount_ = 0;
+  for (auto& tab : tabs_) {
+    if (tab->web8) tab->web8->put_IsMuted(gameActive_ ? TRUE : FALSE);
+    const bool shouldPark = park && tab->id != activeId_;
+    SetParked(*tab, shouldPark);
+    if (shouldPark) ++parkedCount_;
+  }
+}
+
+void MainWindow::ApplyBounds() {
+  for (auto& tab : tabs_) {
+    if (!tab->controller) continue;
+    tab->controller->put_Bounds(Rc(contentRect_));
+  }
+}
+
+void MainWindow::SetParked(Tab& tab, bool parked) {
+  tab.parked = parked;
+  if (!tab.web19) return;
+  tab.web19->put_MemoryUsageTargetLevel(parked ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                                               : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+}
+
+void MainWindow::CommitAddress() {
+  wchar_t buf[4096]{};
+  if (edit_) GetWindowTextW(edit_, buf, static_cast<int>(std::size(buf)));
+  if (buf[0] == 0) {
+    CancelAddress();
+    return;
+  }
+  NavigateAddress(buf);
+  if (Tab* tab = ActiveTab())
+    if (tab->controller) tab->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+}
+
+void MainWindow::CancelAddress() {
+  if (Tab* tab = ActiveTab()) {
+    if (edit_) SetWindowTextW(edit_, tab->url.c_str());
+    if (tab->controller) tab->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+  }
+}
+
+void MainWindow::UpdateAddressBar() {
+  if (!edit_) return;
+  Tab* tab = ActiveTab();
+  if (!tab) return;
+  if (GetFocus() == edit_) return;  // don't fight the user mid-edit
+  SetWindowTextW(edit_, tab->url.c_str());
+  InvalidateChrome();
+}
+
+void MainWindow::UpdateWindowTitle() {
+  if (!hwnd_) return;
+  Tab* tab = ActiveTab();
+  const std::wstring title = (tab && !tab->title.empty()) ? tab->title : L"For4er";
+  SetWindowTextW(hwnd_, (title + L" — For4er").c_str());
+}
+
+void MainWindow::OnInternalMessage(uint64_t tabId, const std::wstring& msg) {
+  if (msg.rfind(L"f4:stats", 0) == 0) {
+    if (Tab* tab = FindTab(tabId)) PushStatsTo(*tab);
+    return;
+  }
+  if (msg.rfind(L"f4:search:", 0) == 0) {
+    NavigateAddress(msg.substr(10));
+    return;
+  }
+  if (msg.rfind(L"f4:goto:", 0) == 0) {
+    NavigateAddress(msg.substr(8));
+    return;
+  }
+  if (msg == L"f4:openconfig") {
+    OpenInShell(configPath_);
+    return;
+  }
+  if (msg == L"f4:reload") {
+    bool ok = false;
+    const std::string text = ReadFileUtf8(configPath_, &ok);
+    if (ok) {
+      std::vector<std::string> warnings;
+      cfg_ = f4::Config::Parse(text, &warnings);
+      SetToast(warnings.empty() ? L"Settings reloaded."
+                                : L"Settings reloaded with " + std::to_wstring(warnings.size()) +
+                                      L" warning(s).");
+      InvalidateChrome();
+    }
+    return;
+  }
+}
+
+// ------------------------------------------------------------------ commands
+
+void MainWindow::GoBack() {
+  if (Tab* tab = ActiveTab())
+    if (tab->webview) tab->webview->GoBack();
+}
+
+void MainWindow::GoForward() {
+  if (Tab* tab = ActiveTab())
+    if (tab->webview) tab->webview->GoForward();
+}
+
+void MainWindow::Reload() {
+  Tab* tab = ActiveTab();
+  if (!tab || !tab->webview) return;
+  if (tab->loading) tab->webview->Stop();
+  else tab->webview->Reload();
+}
+
+void MainWindow::GoHome() {
+  if (Tab* tab = ActiveTab()) Navigate(*tab, Utf8ToWide(cfg_.homepage));
+}
+
+void MainWindow::FocusAddress() {
+  if (!edit_) return;
+  SetFocus(edit_);
+  SendMessageW(edit_, EM_SETSEL, 0, -1);
+  InvalidateChrome();
+}
+
+void MainWindow::ToggleFullscreen() {
+  chromeHidden_ = !chromeHidden_;
+  Layout();
+  ApplyBounds();
+  InvalidateChrome();
+  if (Tab* tab = ActiveTab())
+    if (tab->controller) tab->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+}
+
+void MainWindow::NewTabCommand() { AddTab(Utf8ToWide(cfg_.homepage), true); }
+
+void MainWindow::CycleTab(int delta) {
+  if (tabs_.empty()) return;
+  const int n = static_cast<int>(tabs_.size());
+  int index = IndexOf(activeId_);
+  index = (index + delta + n) % n;
+  SelectTab(static_cast<size_t>(index));
+}
+
+void MainWindow::OpenSettings() { AddTab(L"for4er://settings", true); }
+
+void MainWindow::AdjustZoom(double factor) {
+  Tab* tab = ActiveTab();
+  if (!tab || !tab->controller) return;
+  double current = 1.0;
+  tab->controller->get_ZoomFactor(&current);
+  const double next = std::clamp(factor <= 0.0 ? 1.0 : current * factor, 0.25, 5.0);
+  tab->controller->put_ZoomFactor(next);
+  wchar_t buf[32];
+  swprintf(buf, 32, L"%d%%", static_cast<int>(next * 100.0 + 0.5));
+  SetToast(std::wstring(L"Zoom ") + buf, 1200);
+}
+
+void MainWindow::OpenDevTools() {
+  if (Tab* tab = ActiveTab())
+    if (tab->webview) tab->webview->OpenDevToolsWindow();
+}
+
+void MainWindow::HandleAccelerator(int vk, bool ctrl, bool shift, bool alt, bool* handled) {
+  *handled = true;
+  if (ctrl && !shift && !alt && vk == 'T') NewTabCommand();
+  else if (ctrl && !shift && !alt && vk == 'W') CloseTab(activeId_);
+  else if (ctrl && !shift && !alt && vk == 'L') FocusAddress();
+  else if (ctrl && !shift && !alt && vk == 'R') Reload();
+  else if (!ctrl && !shift && !alt && vk == VK_F5) Reload();
+  else if (ctrl && vk == VK_TAB) CycleTab(shift ? -1 : 1);
+  else if (ctrl && !shift && vk >= '1' && vk <= '8') SelectTab(static_cast<size_t>(vk - '1'));
+  else if (ctrl && !shift && vk == '9' && !tabs_.empty()) SelectTab(tabs_.size() - 1);
+  else if (ctrl && vk == VK_OEM_COMMA) OpenSettings();
+  else if (ctrl && !shift && (vk == VK_OEM_PLUS || vk == VK_ADD)) AdjustZoom(1.1);
+  else if (ctrl && !shift && (vk == VK_OEM_MINUS || vk == VK_SUBTRACT)) AdjustZoom(1.0 / 1.1);
+  else if (ctrl && !shift && vk == '0') AdjustZoom(0.0);
+  else if (ctrl && shift && vk == 'G') ToggleManualGameMode();
+  else if (ctrl && shift && vk == 'I') OpenDevTools();
+  else if (alt && !ctrl && vk == VK_LEFT) GoBack();
+  else if (alt && !ctrl && vk == VK_RIGHT) GoForward();
+  else if (!ctrl && !alt && vk == VK_F11) ToggleFullscreen();
+  else if (!ctrl && !alt && vk == VK_ESCAPE && chromeHidden_) ToggleFullscreen();
+  else *handled = false;
+}
+
+// ------------------------------------------------------------------ session
+
+std::vector<std::wstring> MainWindow::LoadSession() {
+  std::vector<std::wstring> urls;
+  bool ok = false;
+  const std::string text = ReadFileUtf8(sessionPath_, &ok);
+  if (!ok) return urls;
+
+  size_t pos = 0;
+  while (pos < text.size()) {
+    const size_t nl = text.find('\n', pos);
+    std::string line = text.substr(pos, (nl == std::string::npos ? text.size() : nl) - pos);
+    pos = (nl == std::string::npos) ? text.size() : nl + 1;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind("tab=", 0) != 0) continue;
+    const std::string value = line.substr(4);
+    if (value.empty()) continue;
+    urls.push_back(Utf8ToWide(value));
+  }
+  return urls;
+}
+
+void MainWindow::SaveSession() {
+  if (!cfg_.restoreSession) return;
+  std::string out = "# For4er session. Delete this file to start clean.\n[session]\n";
+  for (const auto& tab : tabs_) {
+    if (tab->url.empty()) continue;
+    if (f4::IsInternalUrl(WideToUtf8(tab->url))) continue;
+    out += "tab=" + WideToUtf8(tab->url) + "\n";
+  }
+  WriteFileUtf8(sessionPath_, out);
+}
+
+}  // namespace f4w

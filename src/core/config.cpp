@@ -1,0 +1,175 @@
+#include "core/config.h"
+
+#include <algorithm>
+
+#include "core/url.h"
+
+namespace f4 {
+namespace {
+
+bool ParseBool(std::string_view v, bool fallback) {
+  std::string s = ToLowerAscii(Trim(v));
+  if (s == "1" || s == "true" || s == "yes" || s == "on") return true;
+  if (s == "0" || s == "false" || s == "no" || s == "off") return false;
+  return fallback;
+}
+
+int ParseInt(std::string_view v, int fallback) {
+  std::string s = Trim(v);
+  if (s.empty()) return fallback;
+  try {
+    size_t used = 0;
+    int n = std::stoi(s, &used);
+    if (used != s.size()) return fallback;
+    return n;
+  } catch (...) {
+    return fallback;
+  }
+}
+
+struct Entry {
+  std::string section;
+  std::string key;
+  std::string value;
+};
+
+std::vector<Entry> Tokenize(std::string_view text, std::vector<std::string>* warnings) {
+  std::vector<Entry> entries;
+  std::string section;
+  size_t lineNo = 0;
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    size_t nl = text.find('\n', pos);
+    std::string_view line = text.substr(pos, (nl == std::string_view::npos ? text.size() : nl) - pos);
+    pos = (nl == std::string_view::npos) ? text.size() + 1 : nl + 1;
+    ++lineNo;
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    std::string trimmed = Trim(line);
+    if (trimmed.empty() || trimmed[0] == '#' || trimmed[0] == ';') continue;
+    if (trimmed.front() == '[' && trimmed.back() == ']') {
+      section = Trim(std::string_view(trimmed).substr(1, trimmed.size() - 2));
+      continue;
+    }
+    size_t eq = trimmed.find('=');
+    if (eq == std::string::npos) {
+      if (warnings) warnings->push_back("line " + std::to_string(lineNo) + ": ignored (no '=')");
+      continue;
+    }
+    entries.push_back({section, Trim(std::string_view(trimmed).substr(0, eq)),
+                       Trim(std::string_view(trimmed).substr(eq + 1))});
+  }
+  return entries;
+}
+
+std::string Escape(std::string_view v) { return std::string(v); }
+
+}  // namespace
+
+Config Config::Defaults() {
+  Config c;
+  c.games = {
+      {"cs2.exe", "CS2", "Counter-Strike 2"},
+      {"csgo.exe", "CS2", "CS:GO"},
+      {"valorant.exe", "Valorant", "VALORANT"},
+      {"VALORANT-Win64-Shipping.exe", "Valorant", "VALORANT"},
+      {"r5apex.exe", "", "Apex Legends"},
+      {"TslGame.exe", "", "PUBG"},
+      {"FortniteClient-Win64-Shipping.exe", "", "Fortnite"},
+      {"dota2.exe", "", "Dota 2"},
+      {"League of Legends.exe", "", "League of Legends"},
+      {"Overwatch.exe", "", "Overwatch 2"},
+      {"RustClient.exe", "", "Rust"},
+      {"GTA5.exe", "", "GTA V"},
+      {"eldenring.exe", "", "Elden Ring"},
+      {"cyberpunk2077.exe", "", "Cyberpunk 2077"},
+      {"witcher3.exe", "", "The Witcher 3"},
+      {"Minecraft.Windows.exe", "", "Minecraft"},
+  };
+  return c;
+}
+
+Config Config::Parse(std::string_view text, std::vector<std::string>* warnings) {
+  Config c = Defaults();
+  c.games.clear();
+  c.workspaces.clear();
+  for (const Entry& e : Tokenize(text, warnings)) {
+    std::string section = ToLowerAscii(e.section);
+    if (section == "browser") {
+      if (e.key == "homepage") c.homepage = e.value;
+      else if (e.key == "search") c.search = e.value;
+      else if (e.key == "game_mode") c.gameMode = ParseBool(e.value, c.gameMode);
+      else if (e.key == "suspend_background") c.suspendBackground = ParseBool(e.value, c.suspendBackground);
+      else if (e.key == "restore_session") c.restoreSession = ParseBool(e.value, c.restoreSession);
+      else if (e.key == "dnd") c.dndInGameMode = ParseBool(e.value, c.dndInGameMode);
+      else if (e.key == "switch_workspace") c.switchWorkspace = ParseBool(e.value, c.switchWorkspace);
+      else if (e.key == "lower_priority") c.lowerPriorityInGameMode = ParseBool(e.value, c.lowerPriorityInGameMode);
+      else if (e.key == "poll_ms") c.pollMs = std::clamp(ParseInt(e.value, c.pollMs), 250, 30000);
+      else if (warnings) warnings->push_back("unknown key [browser] " + e.key);
+    } else if (section == "games") {
+      // key = exe pattern, value = optional workspace name
+      GameRule rule;
+      rule.exePattern = e.key;
+      rule.workspace = e.value;
+      rule.label = e.value.empty() ? e.key : e.value;
+      c.games.push_back(rule);
+    } else if (section.rfind("workspace:", 0) == 0) {
+      std::string name = Trim(std::string_view(e.section).substr(10));
+      if (name.empty()) {
+        if (warnings) warnings->push_back("empty workspace name");
+        continue;
+      }
+      Workspace* ws = c.FindWorkspace(name);
+      if (!ws) {
+        c.workspaces.push_back({name, {}});
+        ws = &c.workspaces.back();
+      }
+      if (e.key == "tab" && !e.value.empty()) ws->tabs.push_back(e.value);
+      else if (e.key == "url" && !e.value.empty()) ws->tabs.push_back(e.value);
+      else if (warnings) warnings->push_back("unknown key [workspace:" + name + "] " + e.key);
+    } else if (section == "session") {
+      // runtime state, handled by the shell; ignored here on purpose
+    } else {
+      if (warnings) warnings->push_back("unknown section [" + e.section + "]");
+    }
+  }
+  if (c.games.empty()) c.games = Config::Defaults().games;
+  return c;
+}
+
+std::string Config::Serialize() const {
+  std::string out;
+  out += "# For4er configuration. Edit freely; unknown lines are ignored on load.\n";
+  out += "[browser]\n";
+  out += "homepage=" + Escape(homepage) + "\n";
+  out += "search=" + Escape(search) + "\n";
+  out += std::string("game_mode=") + (gameMode ? "1" : "0") + "\n";
+  out += std::string("suspend_background=") + (suspendBackground ? "1" : "0") + "\n";
+  out += std::string("restore_session=") + (restoreSession ? "1" : "0") + "\n";
+  out += std::string("dnd=") + (dndInGameMode ? "1" : "0") + "\n";
+  out += std::string("switch_workspace=") + (switchWorkspace ? "1" : "0") + "\n";
+  out += std::string("lower_priority=") + (lowerPriorityInGameMode ? "1" : "0") + "\n";
+  out += "poll_ms=" + std::to_string(pollMs) + "\n";
+  out += "\n# exe pattern = workspace name (blank = no tab switching)\n";
+  out += "[games]\n";
+  for (const GameRule& g : games) out += g.exePattern + "=" + g.workspace + "\n";
+  for (const Workspace& w : workspaces) {
+    if (w.tabs.empty()) continue;
+    out += "\n[workspace:" + w.name + "]\n";
+    for (const std::string& t : w.tabs) out += "tab=" + t + "\n";
+  }
+  return out;
+}
+
+const Workspace* Config::FindWorkspace(std::string_view name) const {
+  for (const Workspace& w : workspaces)
+    if (ToLowerAscii(w.name) == ToLowerAscii(name)) return &w;
+  return nullptr;
+}
+
+Workspace* Config::FindWorkspace(std::string_view name) {
+  for (Workspace& w : workspaces)
+    if (ToLowerAscii(w.name) == ToLowerAscii(name)) return &w;
+  return nullptr;
+}
+
+}  // namespace f4

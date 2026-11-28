@@ -1,0 +1,173 @@
+# For4er
+
+**A browser for people who play games.** Windows, v1.0.0.
+
+For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
+popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a
+small native shell around Chromium whose only trick is getting out of the way when a game
+starts — and showing you the megabytes it actually got out of the way.
+
+## What it does
+
+- **Tabs, address bar, session restore** — Chromium rendering via the WebView2 runtime
+  that already ships with Windows, so the browser binary is ~0.4 MB instead of a bundled
+  engine.
+- **Game mode** — detects a running game by executable name, then:
+  - mutes every tab so page audio cannot fight game audio,
+  - parks background tabs in the low-memory tier (`MemoryUsageTargetLevel::Low`),
+  - drops the browser process to below-normal priority with EcoQoS throttling,
+  - denies notification permission requests and swallows desktop notifications,
+  - reports how much private memory was kept out of the game when you leave.
+- **Per-game workspaces** — a game can swap in its own tab set (e.g. build guides and
+  patch notes) and restore your tabs when it exits.
+- **Live usage readout** — real numbers from the OS process tree in the toolbar and at
+  `for4er://stats`.
+- **Keyboard first** — no mouse required for navigation.
+
+## Requirements
+
+- Windows 10/11 x64
+- WebView2 Runtime (preinstalled on Windows 11; otherwise the Evergreen installer)
+- To build: CMake 3.20+, and LLVM-MinGW `clang++` + `mingw32-make`
+  (`winget install MartinStorsjo.LLVM-MinGW.UCRT`)
+
+No MSVC is required — the shell is plain Win32 and the WebView2 SDK is consumed through
+`WebView2Loader.dll` at runtime.
+
+## Build
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test
+```
+
+The script fetches the pinned WebView2 SDK into `vendor/webview2` on first run, handles
+toolchains installed under a non-ASCII profile path, configures CMake, builds, and runs
+both test suites.
+
+Manual equivalent:
+
+```powershell
+cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 8
+ctest --test-dir build --output-on-failure
+```
+
+## Run
+
+```powershell
+.\build\for4er.exe
+.\build\for4er.exe --version
+```
+
+Package a portable folder:
+
+```powershell
+cmake --install build --prefix dist
+```
+
+## Tests
+
+| Suite | Command | Covers |
+| --- | --- | --- |
+| `core` | `build\f4tests.exe` | URL grammar, game matching, game-mode hysteresis, config round-trip, formatting, accounting |
+| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit (11 checks) |
+
+`--selftest` is the only reliable way to verify UI work without a human: it launches the
+real browser engine, drives it, and writes a JSON report. Exit code `0` means every check
+passed.
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Ctrl+L` | Focus address bar |
+| `Ctrl+R`, `F5` | Reload (stops while loading) |
+| `Alt+Left` / `Alt+Right` | Back / forward |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+1` … `Ctrl+8`, `Ctrl+9` | Select tab / last tab |
+| `Ctrl+,` | Settings page |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `Ctrl+Shift+G` | Force game mode on/off for 30 s |
+| `Ctrl+Shift+I` | DevTools |
+| `F11`, `Esc` | Hide chrome / restore |
+| Middle-click a tab | Close it |
+| Double-click empty tab strip | New tab |
+
+## Configuration
+
+`%APPDATA%\For4er\for4er.ini`, created on first run, reloadable from
+`for4er://settings`.
+
+```ini
+[browser]
+homepage=for4er://newtab
+search=https://duckduckgo.com/?q=%s
+game_mode=1              # auto game detection
+suspend_background=1     # park background tabs while a game runs
+restore_session=1
+dnd=1                    # mute + block notifications during game mode
+switch_workspace=1       # apply per-game tab sets
+lower_priority=1         # below-normal priority + EcoQoS while gaming
+poll_ms=1500
+
+[games]
+cs2.exe=CS2              # exe pattern = workspace name (blank = no tab swap)
+VALORANT-Win64-Shipping.exe=Valorant
+
+[workspace:CS2]
+tab=https://www.hltv.org/
+tab=for4er://stats
+```
+
+Game patterns are case-insensitive and support `*` and `?`.
+
+## Performance
+
+Numbers are only allowed to come from `scripts/bench.ps1`, which runs `--selftest`
+repeatedly and samples the OS process tree:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -Runs 3
+```
+
+Reference machine (Windows, WebView2 158, 2 internal tabs), measured 2026-11-28:
+
+| Metric | Value |
+| --- | --- |
+| First tab ready (`readyMs`) | ~235 ms |
+| Private memory, shell + engine | ~191 MB |
+| Processes | 8 |
+| Shell process alone (no engine) | ~21 MB |
+
+Definitions: *private* is the summed committed private bytes of For4er's process tree
+(the number the OS charges to the app). *Working set* is also reported by the selftest but
+double-counts shared Chromium pages, so it is not used in the UI.
+
+## Architecture
+
+```
+src/core/    pure C++20, no OS headers — URL grammar, config, game matching,
+             game-mode state machine, accounting. Unit tested.
+src/win/     Win32 shell: window/chrome painting, WebView2 host, process sampling,
+             power/priority, config IO, internal pages, selftest.
+tests/       core tests (dependency free).
+scripts/     build, bench, WebView2 SDK fetch, IID generator.
+vendor/      fetched WebView2 SDK (not committed).
+```
+
+One `CoreWebView2Controller` per tab, created asynchronously against a single shared
+environment (one profile, one cache). Only the active controller is visible; hidden ones
+are throttled by WebView2, and game mode additionally demotes them to the low-memory tier.
+
+## Roadmap
+
+- **1.x, Windows**: downloads UI, history, find-in-page, custom shortcuts, crash recovery.
+- **Linux**: `src/core/` is already OS-independent. The shell needs a GTK/CEF port; the
+  WebView2 engine does not exist on Linux, so the win shell cannot be reused.
+
+## Principles
+
+1. If a feature does not change how playing feels, it is bloat.
+2. No network calls to For4er infrastructure. Ever, unless explicitly opted in.
+3. No performance claim without a benchmark in `scripts/bench.ps1`.
