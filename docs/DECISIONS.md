@@ -1,4 +1,4 @@
-## 0011 — 2.0 pass: engine features we cannot fake, and ones we refuse to
+## 0011 — 1.1 pass: engine features we cannot fake, and ones we refuse to
 
 **Status:** accepted (2026-11-29)
 

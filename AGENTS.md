@@ -1,8 +1,11 @@
 # AGENTS.md
 
-For4er — a browser for gamers. v2.0.0, Windows x64. Native Win32 shell + WebView2
+For4er — a browser for gamers. v1.1.0, Windows x64. Native Win32 shell + WebView2
 (Chromium) rendering. Not CEF: see `docs/DECISIONS.md` (no MSVC on the build host, and the
 WebView2 runtime is already present, so the binary stays ~0.4 MB).
+
+Versioning: feature work ships as 1.x. **2.0 is reserved for the engine switch**
+(extensions/CEF). Never renumber a feature release to 2.0.
 
 ## Product bar (non-negotiable)
 

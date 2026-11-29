@@ -2,7 +2,7 @@
 
 <img src="assets/for4er.png" width="72" height="72" alt="For4er icon">
 
-**A browser for people who play games.** Windows x64, v2.0.0.
+**A browser for people who play games.** Windows x64, v1.1.0.
 
 For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
 popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a
@@ -211,12 +211,12 @@ repeatedly and samples the OS process tree:
 powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -Runs 3
 ```
 
-Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 2.0.0:
+Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 1.1.0:
 
 | Metric | Value |
 | --- | --- |
-| First tab ready (`readyMs`) | ~250 ms |
-| Private memory, shell + engine | ~207 MB |
+| First tab ready (`readyMs`) | ~219 ms |
+| Private memory, shell + engine | ~204 MB |
 | Processes | 9 |
 | Shell process alone (no engine) | ~20 MB |
 
@@ -251,7 +251,8 @@ are throttled by WebView2, and game mode additionally demotes them to the low-me
 
 - **1.x/2.x, Windows**: per-site cookie *blocking* is not exposed by WebView2, so only
   clearing is offered; tab groups, a session manager UI, and extension support remain open
-  questions (extensions require an engine change, see `docs/DECISIONS.md`).
+  questions. **2.0 is reserved for the engine change** (extensions require leaving
+  WebView2); no feature release will be numbered 2.0 before that.
 - **Linux**: `src/core/` is already OS-independent. The shell needs a GTK/CEF port; the
   WebView2 engine does not exist on Linux, so the Windows shell cannot be reused.
 
