@@ -1,6 +1,6 @@
 # AGENTS.md
 
-For4er — a browser for gamers. v1.1.0, Windows x64. Native Win32 shell + WebView2
+For4er — a browser for gamers. v2.0.0, Windows x64. Native Win32 shell + WebView2
 (Chromium) rendering. Not CEF: see `docs/DECISIONS.md` (no MSVC on the build host, and the
 WebView2 runtime is already present, so the binary stays ~0.4 MB).
 
@@ -38,9 +38,10 @@ powershell -ExecutionPolicy Bypass -File scripts\make-icon.ps1     # regenerate 
 `--selftest` launches Chromium, opens tabs, verifies navigation, tab lifecycle, game-mode
 enter/exit, the settings round-trip, find-in-page against a fixture page, history and
 bookmark storage, a cookie add/clear round trip through the real cookie manager, opening
-an internal page through the toolbar command path, and the favicon PNG decoder. 26 checks;
-it writes JSON and exits 0 only if all pass. `ctest` runs it as `browser_selftest`. It uses
-its own storage under `%TEMP%\For4er-selftest`, so it can mutate settings safely.
+an internal page through the toolbar command path, the favicon PNG decoder, and an
+extension install/remove round trip with a generated fixture. 28 checks; it writes JSON and
+exits 0 only if all pass. `ctest` runs it as `browser_selftest`. It uses its own storage
+under `%TEMP%\For4er-selftest`, so it can mutate settings safely.
 
 `ctest` runs four suites: `core`, `browser_selftest`, `setup_roundtrip` (silent install +
 uninstall into a temp dir) and `portable_paths` (marker file switches storage to
@@ -142,6 +143,13 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   saved session in `pendingRestore_` instead of restoring silently. The selftest skips it.
 - Tab drag uses mouse capture, a 6 px threshold and `f4::MoveItem`; order is what the
   session file stores.
+- `closedTabs_` keeps the last 10 closed URLs (`Ctrl+Shift+T`). Tab muting is per-tab
+  (`tab.muted`) and is OR-ed with game mode in `RefreshTabVisibility`.
+- Window geometry is stored as `win=x,y,w,h,zoomed` in the session file; `LoadWindowState`
+  runs in `CreateNativeWindow` before `Show`, which honours `startMaximized_`.
+- Default-browser registration writes `HKCU\Software\For4er\Capabilities` + `For4erHTML`
+  + `RegisteredApplications`, then opens `ms-settings:defaultapps`. Windows never allows a
+  silent takeover; do not pretend otherwise.
 - Downloads keep live `ICoreWebView2DownloadOperation`s in `downloadOps_` for
   pause/resume/cancel. Our own `"paused"`/`"cancelled"` states must not be overwritten by
   the enum in `UpdateDownload`.
@@ -150,6 +158,26 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   supported by WebView2 and is not pretended.
 - Update check runs on a `std::thread` (WinHTTP, `--check-updates` for a CLI probe) and
   posts `kMsgUpdate` with a heap `UpdateInfo`. The menu opens the release page when newer.
+
+## Extensions (2.0)
+
+- Extensions are **off by default** in WebView2. `EnvOptions` implements
+  `ICoreWebView2EnvironmentOptions6` and returns `AreBrowserExtensionsEnabled = TRUE`;
+  without it `AddBrowserExtension` fails with `0x80070032` (`ERROR_NOT_SUPPORTED`).
+- Path: `ICoreWebView2_13::get_Profile` → `ICoreWebView2Profile7` →
+  `AddBrowserExtension(folder)`, `GetBrowserExtensions()`;
+  `ICoreWebView2BrowserExtension` has `get_Id/get_Name/get_IsEnabled/Enable/Remove`.
+- For4er copies the source folder into `<data>/extensions/<slug>-<hash>` and records it in
+  `extensions.tsv`. Never reference the user's source folder: editing it uninstalls the
+  extension (documented behaviour).
+- `SyncExtensions` re-adds registry entries missing from the profile on the first controller.
+  `ExtensionsSupported()` QIs Profile7 and hides the UI on older runtimes.
+- Proven subset: MV3 content scripts and API-only extensions. **No** toolbar icon, badge or
+  popup (WebView2 has no host UI), no store, no CRX install. `chrome.storage`,
+  `declarativeNetRequest` and `webRequest` are unverified — see the spike doc before
+  claiming Chrome compatibility.
+- The selftest writes a minimal MV3 manifest, installs it, checks a non-empty id, removes it
+  and checks the registry is empty again.
 - Steam scanning reads `HKCU\Software\Valve\Steam\SteamPath`, `libraryfolders.vdf` and
   `appmanifest_*.acf`, then ranks executables with `f4::PickGameExecutable`. It only adds
   rules; it never edits existing ones.
@@ -201,12 +229,13 @@ no-op; never claim a build is signed unless that step ran.
 ## Layout
 
 - `src/core/` — url, config (+ `ApplySetting`, forget sites), theme, search, paths, history,
-  bookmarks, downloads store, sites (top sites + colours), steam manifests, tab
-  parking/scroll, order, update parsing, game matching + game-mode state machine, format,
-  metrics
+  bookmarks, downloads store, sites (top sites + colours), JSON, extension manifests, steam
+  manifests, tab parking/scroll, order, update parsing, game matching + game-mode state
+  machine, format, metrics
 - `src/win/` — `main.cpp` entry, `MainWindow*.cpp` (chrome/tabs/web/game/settings/find/
-  history/bookmarks), `WebHost`, `Image` (GDI+ favicons), `Update` (WinHTTP), `SteamScan`,
-  `ProcStats`, `Power`, `Store`, `InternalPages`, `Trace`, `Selftest`
+  history/bookmarks/extensions), `WebHost`, `Image` (GDI+ favicons), `Update` (WinHTTP),
+  `DefaultBrowser`, `SteamScan`, `ProcStats`, `Power`, `Store`, `InternalPages`, `Trace`,
+  `Selftest`
 - `src/setup/` — installer/uninstaller
 - `tests/` — dependency-free core tests
 - `scripts/` — build, bench, icon, SDK fetch, IID generator, install/portable tests

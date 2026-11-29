@@ -18,7 +18,8 @@ constexpr const wchar_t* kBrowserArgs =
     L"--disable-features=msEdgeSidebarV2,msWebOOUI,msPdfOOUI"
     L" --no-first-run --disable-sync";
 
-class EnvOptions final : public ICoreWebView2EnvironmentOptions {
+class EnvOptions final : public ICoreWebView2EnvironmentOptions,
+                         public ICoreWebView2EnvironmentOptions6 {
  public:
   explicit EnvOptions(std::wstring args) : args_(std::move(args)) {}
   ~EnvOptions() = default;
@@ -28,6 +29,11 @@ class EnvOptions final : public ICoreWebView2EnvironmentOptions {
     if (IsEqualGUID(riid, IID_IUnknown) ||
         IsEqualGUID(riid, iid::ICoreWebView2EnvironmentOptions)) {
       *ppv = static_cast<ICoreWebView2EnvironmentOptions*>(this);
+      AddRef();
+      return S_OK;
+    }
+    if (IsEqualGUID(riid, iid::ICoreWebView2EnvironmentOptions6)) {
+      *ppv = static_cast<ICoreWebView2EnvironmentOptions6*>(this);
       AddRef();
       return S_OK;
     }
@@ -62,6 +68,13 @@ class EnvOptions final : public ICoreWebView2EnvironmentOptions {
   HRESULT STDMETHODCALLTYPE put_AllowSingleSignOnUsingOSPrimaryAccount(BOOL) override {
     return S_OK;
   }
+
+  HRESULT STDMETHODCALLTYPE get_AreBrowserExtensionsEnabled(BOOL* value) override {
+    if (!value) return E_POINTER;
+    *value = TRUE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE put_AreBrowserExtensionsEnabled(BOOL) override { return S_OK; }
 
  private:
   static HRESULT Copy(LPWSTR* out, const std::wstring& s) {

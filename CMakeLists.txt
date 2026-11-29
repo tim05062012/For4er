@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(For4er VERSION 1.1.0 LANGUAGES CXX)
+project(For4er VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,6 +37,8 @@ add_library(f4core STATIC
   src/core/history.cpp
   src/core/bookmarks.cpp
   src/core/downloads.cpp
+  src/core/json.cpp
+  src/core/extension.cpp
   src/core/sites.cpp
   src/core/update.cpp
   src/core/steam.cpp
@@ -58,6 +60,8 @@ add_executable(for4er WIN32
   src/win/MainWindow.Find.cpp
   src/win/MainWindow.History.cpp
   src/win/MainWindow.Bookmarks.cpp
+  src/win/MainWindow.Extensions.cpp
+  src/win/DefaultBrowser.cpp
   src/win/Image.cpp
   src/win/SteamScan.cpp
   src/win/Update.cpp

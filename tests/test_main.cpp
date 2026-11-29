@@ -7,9 +7,11 @@
 #include "core/bookmarks.h"
 #include "core/config.h"
 #include "core/downloads.h"
+#include "core/extension.h"
 #include "core/format.h"
 #include "core/game.h"
 #include "core/history.h"
+#include "core/json.h"
 #include "core/metrics.h"
 #include "core/order.h"
 #include "core/paths.h"
@@ -638,6 +640,64 @@ void TestForgetSites() {
   CHECK(!parsed.RemoveForgetSite("example.com"));
 }
 
+void TestJsonAndExtensions() {
+  GROUP("json-extensions");
+  f4::JsonValue value;
+  std::string error;
+  CHECK(f4::ParseJson(R"({"a":"x\u00e9","b":[1,true,null],"c":{"d":2}})", &value, &error));
+  CHECK(value.type == f4::JsonValue::Type::Object);
+  CHECK_STR(*value.GetString("a"), "x\xC3\xA9");
+  const f4::JsonValue* arr = value.Find("b");
+  CHECK(arr && arr->type == f4::JsonValue::Type::Array && arr->arrayValue.size() == 3);
+  CHECK(value.GetBool("missing", true));
+
+  CHECK(!f4::ParseJson("{", &value, &error));
+  CHECK(!f4::ParseJson("[1,]", &value, &error));
+  CHECK(!f4::ParseJson("{}{}", &value, &error));
+  CHECK(f4::ParseJson("\"plain\"", &value, &error));
+  CHECK_STR(value.stringValue, "plain");
+
+  const std::string manifestJson = R"({
+    "manifest_version": 3,
+    "name": "For4er Spike",
+    "version": "1.2.3",
+    "description": "test",
+    "permissions": ["storage", "tabs"],
+    "host_permissions": ["<all_urls>"],
+    "content_scripts": [
+      {"matches": ["http://127.0.0.1/*", "https://example.com/*"], "js": ["c.js"]}
+    ]
+  })";
+  f4::ExtensionManifest manifest;
+  CHECK(f4::ParseExtensionManifest(manifestJson, &manifest, &error));
+  CHECK_STR(manifest.name, "For4er Spike");
+  CHECK_STR(manifest.version, "1.2.3");
+  CHECK_EQ(manifest.manifestVersion, 3);
+  CHECK_EQ(static_cast<int>(manifest.permissions.size()), 2);
+  CHECK_EQ(static_cast<int>(manifest.matches.size()), 2);
+  CHECK_STR(f4::ExtensionPermissionSummary(manifest),
+            "storage, tabs · 2 site(s)");
+
+  const std::string mv2 = R"({"manifest_version":2,"name":"Old","version":"1"})";
+  CHECK(!f4::ParseExtensionManifest(mv2, &manifest, &error));
+  CHECK(!f4::ParseExtensionManifest(R"({"manifest_version":3,"version":"1"})", &manifest, &error));
+  CHECK(!f4::ParseExtensionManifest("not json", &manifest, &error));
+
+  f4::ExtensionManifest empty;
+  empty.manifestVersion = 3;
+  empty.name = "x";
+  empty.version = "1";
+  CHECK_STR(f4::ExtensionPermissionSummary(empty), "no permissions");
+
+  const std::string a = f4::ExtensionFolderName("C:\\ext\\uBlock", "uBlock Origin");
+  const std::string b = f4::ExtensionFolderName("C:\\ext\\uBlock", "uBlock Origin");
+  const std::string c = f4::ExtensionFolderName("D:\\other", "uBlock Origin");
+  CHECK_STR(a, b);
+  CHECK(a != c);
+  CHECK(a.rfind("ublock-origin-", 0) == 0);
+  CHECK(a.find('\\') == std::string::npos && a.find(':') == std::string::npos);
+}
+
 void TestFormatAndMetrics() {  GROUP("metrics");
   CHECK_STR(f4::FormatBytes(512), "512 B");
   CHECK_STR(f4::FormatBytes(2048), "2 KB");
@@ -698,6 +758,7 @@ int main() {
   TestSitesAndHosts();
   TestUpdatesAndOrder();
   TestForgetSites();
+  TestJsonAndExtensions();
   TestFormatAndMetrics();
   std::printf("%d checks, %d failure(s)\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

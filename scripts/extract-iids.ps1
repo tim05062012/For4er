@@ -23,7 +23,13 @@ $wanted = @(
   'ICoreWebView2_2',
   'ICoreWebView2GetCookiesCompletedHandler',
   'ICoreWebView2CallDevToolsProtocolMethodCompletedHandler',
+  'ICoreWebView2_13',
   'ICoreWebView2_15',
+  'ICoreWebView2Profile7',
+  'ICoreWebView2ProfileAddBrowserExtensionCompletedHandler',
+  'ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler',
+  'ICoreWebView2BrowserExtensionEnableCompletedHandler',
+  'ICoreWebView2BrowserExtensionRemoveCompletedHandler',
   'ICoreWebView2GetFaviconCompletedHandler',
   'ICoreWebView2FaviconChangedEventHandler',
   'ICoreWebView2NotificationReceivedEventHandler',
@@ -31,7 +37,8 @@ $wanted = @(
   'ICoreWebView2_8',
   'ICoreWebView2_19',
   'ICoreWebView2_24',
-  'ICoreWebView2EnvironmentOptions'
+  'ICoreWebView2EnvironmentOptions',
+  'ICoreWebView2EnvironmentOptions6'
 )
 
 $text = Get-Content $header -Raw

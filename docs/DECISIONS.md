@@ -56,3 +56,27 @@ Consequences:
 Rejected: Chromium fork (months of infrastructure for a 0.4 MB shell), CEF migration (same
 limitations, more build pain), and pretending "extensions unsupported" was permanent.
 
+## 0013 — 2.0 ships the extension manager and the remaining platform basics
+
+**Status:** accepted (2026-11-29)
+
+Built on ADR 0012:
+
+- Extensions: `AreBrowserExtensionsEnabled` on environment options, managed copies under
+  `data/extensions`, registry in `extensions.tsv`, UI at `for4er://extensions` with install
+  from folder, enable/disable, remove and manifest permission summaries. Features are
+  feature-detected; older runtimes simply hide the section. No store, no auto-install, no
+  toolbar UI (platform limitation).
+- `Ctrl+Shift+T` reopens from a 10-entry closed-tab stack.
+- Per-tab mute is independent from game-mode mute; both are OR-ed at the only place that
+  calls `put_IsMuted`.
+- Window geometry (including maximized) is persisted as one extra line in the session file.
+  Rejected: a separate settings file for one line.
+- Default-browser registration writes the HKCU capabilities and opens the Windows
+  default-apps page. Silent takeover is impossible on Windows 10/11, so the UI says "pick
+  For4er in the page that just opened" instead of claiming success.
+
+Rejected for this release: a curated extension catalog (needs the API-coverage spike
+first), CRX unpacking (needs a zip/CRX parser), and multi-window (a separate project).
+
+

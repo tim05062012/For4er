@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cwctype>
 
 #include "core/downloads.h"
@@ -14,6 +15,7 @@
 #include "core/sites.h"
 #include "core/tabs.h"
 #include "core/url.h"
+#include "win/DefaultBrowser.h"
 #include "version.h"
 #include "win/InternalPages.h"
 #include "win/Power.h"
@@ -179,10 +181,13 @@ bool MainWindow::CreateNativeWindow() {
   LoadHistory();
   LoadBookmarks();
   LoadDownloads();
+  LoadExtensions();
 
   const std::wstring marker = Paths().dataRoot + L"\\.running";
   uncleanStart_ = !selftest_ && FileExists(marker);
   if (!selftest_) WriteFileUtf8(marker, "running");
+
+  LoadWindowState();
 
   Layout();
   CreateEnvironment();
@@ -194,7 +199,8 @@ void MainWindow::OpenUrl(const std::wstring& url) {
   AddTab(url, true);
 }
 
-void MainWindow::Show(int cmdShow) {  ShowWindow(hwnd_, cmdShow);
+void MainWindow::Show(int cmdShow) {
+  ShowWindow(hwnd_, startMaximized_ ? SW_SHOWMAXIMIZED : cmdShow);
   UpdateWindow(hwnd_);
   if (Tab* tab = ActiveTab())
     if (tab->controller) tab->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -295,11 +301,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case kCmdHistory: OpenInternalPage(L"for4er://history"); return 0;
         case kCmdBookmarks: OpenInternalPage(L"for4er://bookmarks"); return 0;
         case kCmdDownloads: OpenInternalPage(L"for4er://downloads"); return 0;
+        case kCmdExtensions: OpenInternalPage(L"for4er://extensions"); return 0;
         case kCmdSettings: OpenInternalPage(L"for4er://settings"); return 0;
         case kCmdAbout: OpenInternalPage(L"for4er://about"); return 0;
         case kCmdGameMode: ToggleManualGameMode(); return 0;
         case kCmdZoomReset: AdjustZoom(0.0); return 0;
         case kCmdCheckUpdates: CheckForUpdates(); return 0;
+        case kCmdDefaultBrowser: SetAsDefaultBrowser(); return 0;
         case kCmdExit: PostMessageW(hwnd_, WM_CLOSE, 0, 0); return 0;
         case kCmdTabClose: CloseTab(contextTabId_); return 0;
         case kCmdTabDuplicate:
@@ -308,6 +316,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case kCmdTabCopyUrl:
           if (Tab* tab = FindTab(contextTabId_)) CopyToClipboard(tab->url);
           return 0;
+        case kCmdTabMute: ToggleTabMute(contextTabId_); return 0;
         case kCmdTabCloseOthers: {
           const uint64_t keep = contextTabId_;
           std::vector<uint64_t> ids;
@@ -631,6 +640,45 @@ void MainWindow::InvalidateChrome() {
   InvalidateRect(hwnd_, &chrome, FALSE);
 }
 
+void MainWindow::LoadWindowState() {
+  bool ok = false;
+  const std::string text = ReadFileUtf8(sessionPath_, &ok);
+  if (!ok) return;
+  const size_t at = text.find("win=");
+  if (at == std::string::npos) return;
+
+  int x = 0, y = 0, w = 0, h = 0, zoomed = 0;
+  if (std::sscanf(text.c_str() + at, "win=%d,%d,%d,%d,%d", &x, &y, &w, &h, &zoomed) != 5) return;
+  if (w < 480 || h < 320) return;
+
+  const int virtualX = GetSystemMetrics(SM_XVIRTUALSCREEN);
+  const int virtualY = GetSystemMetrics(SM_YVIRTUALSCREEN);
+  const int virtualW = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+  const int virtualH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+  if (x + w < virtualX || y + h < virtualY || x > virtualX + virtualW || y > virtualY + virtualH)
+    return;
+
+  startRect_ = RECT{x, y, x + w, y + h};
+  hasWindowState_ = true;
+  startMaximized_ = zoomed != 0;
+  SetWindowPos(hwnd_, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void MainWindow::SaveWindowState(std::string* out) {
+  if (!out || !hwnd_) return;
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  if (!GetWindowPlacement(hwnd_, &placement)) return;
+  const RECT rect = placement.rcNormalPosition;
+  const int zoomed = placement.showCmd == SW_SHOWMAXIMIZED ? 1 : 0;
+  char buffer[128];
+  std::snprintf(buffer, sizeof(buffer), "win=%ld,%ld,%ld,%ld,%d\n",
+                static_cast<long>(rect.left), static_cast<long>(rect.top),
+                static_cast<long>(rect.right - rect.left),
+                static_cast<long>(rect.bottom - rect.top), zoomed);
+  *out += buffer;
+}
+
 // ------------------------------------------------------------------ painting
 
 void MainWindow::Paint() {
@@ -703,6 +751,22 @@ void MainWindow::DrawTabStrip(HDC dc) {
              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     textRect.left += S(22);
+
+    if (tab.muted) {
+      const int mx = textRect.left + S(2);
+      const int my = r.top + (r.bottom - r.top) / 2;
+      const int radius = S(4);
+      HPEN pen = CreatePen(PS_SOLID, std::max(1, S(1)), palette_.dim);
+      HGDIOBJ oldPen = SelectObject(dc, pen);
+      HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+      Ellipse(dc, mx - radius, my - radius, mx + radius, my + radius);
+      MoveToEx(dc, mx - radius, my + radius, nullptr);
+      LineTo(dc, mx + radius, my - radius);
+      SelectObject(dc, oldBrush);
+      SelectObject(dc, oldPen);
+      DeleteObject(pen);
+      textRect.left += S(14);
+    }
 
     std::wstring title = tab.title.empty() ? L"New tab" : tab.title;
     if (tab.parked) title += L"  |";

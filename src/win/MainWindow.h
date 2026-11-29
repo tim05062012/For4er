@@ -16,6 +16,7 @@
 #include "core/history.h"
 #include "core/metrics.h"
 #include "win/Com.h"
+#include "win/Extensions.h"
 #include "win/InternalPages.h"
 #include "win/WebHost.h"
 
@@ -56,6 +57,7 @@ class MainWindow {
     kCmdHistory = 2001,
     kCmdBookmarks,
     kCmdDownloads,
+    kCmdExtensions,
     kCmdSettings,
     kCmdAbout,
     kCmdGameMode,
@@ -66,6 +68,8 @@ class MainWindow {
     kCmdTabCloseOthers,
     kCmdTabDuplicate,
     kCmdTabCopyUrl,
+    kCmdTabMute,
+    kCmdDefaultBrowser,
   };
 
   struct Rect {
@@ -84,6 +88,7 @@ class MainWindow {
     bool ready = false;
     bool navigated = false;
     bool parked = false;
+    bool muted = false;
     uint64_t lastActiveMs = 0;
     Rect rect;
     Rect closeRect;
@@ -159,6 +164,8 @@ class MainWindow {
   void UpdateWindowTitle();
   void SetToast(const std::wstring& text, int ms = 4000);
   void InvalidateChrome();
+  void LoadWindowState();
+  void SaveWindowState(std::string* out);
   int S(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
 
   // --- commands
@@ -169,6 +176,9 @@ class MainWindow {
   void FocusAddress();  void ToggleFullscreen();
   void NewTabCommand();
   void CycleTab(int delta);
+  void ReopenClosedTab();
+  void ToggleTabMute(uint64_t id);
+  void SetAsDefaultBrowser();
   void OpenSettings();
   void AdjustZoom(double factor);
   void OpenInternalPage(const wchar_t* page);
@@ -221,6 +231,19 @@ class MainWindow {
   // --- updates
   void CheckForUpdates();
   void HandleUpdateResult(void* info);
+
+  // --- extensions
+  std::wstring ExtensionsDir();
+  void LoadExtensions();
+  void SaveExtensions();
+  bool ExtensionsSupported();
+  ComPtr<ICoreWebView2Profile7> ExtensionsProfile();
+  void SyncExtensions();
+  void InstallExtension(const std::wstring& sourceDir);
+  void AddExtensionToProfile(size_t index);
+  void SetExtensionEnabled(const std::string& id, bool enabled);
+  void RemoveExtension(const std::string& id);
+  void RefreshExtensionsPage();
 
   // --- downloads
   void SetDownloadState(const std::wstring& path, const char* state);
@@ -314,6 +337,10 @@ class MainWindow {
   std::wstring sessionSignature_;
   std::thread updateThread_;
   bool forgetApplied_ = false;
+  std::vector<InstalledExtension> extensions_;
+  bool extensionsSynced_ = false;
+  bool extensionsSupportChecked_ = false;
+  bool extensionsSupported_ = false;
   int tabScrollX_ = 0;
   int tabContentWidth_ = 0;
   int cookieCount_ = -1;
@@ -344,6 +371,10 @@ class MainWindow {
   int envReadyMs_ = -1;
   bool uncleanStart_ = false;
   std::vector<std::wstring> pendingRestore_;
+  std::vector<std::wstring> closedTabs_;
+  bool startMaximized_ = false;
+  bool hasWindowState_ = false;
+  RECT startRect_{};
   std::wstring lastError_;
 };
 

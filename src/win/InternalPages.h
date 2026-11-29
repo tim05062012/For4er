@@ -5,6 +5,7 @@
 
 #include "core/config.h"
 #include "core/history.h"
+#include "win/Extensions.h"
 
 namespace f4w {
 
@@ -26,6 +27,8 @@ struct PageContext {
   const std::vector<f4::HistoryEntry>* history = nullptr;
   const std::vector<f4::HistoryEntry>* bookmarks = nullptr;
   const std::vector<DownloadView>* downloads = nullptr;
+  const std::vector<InstalledExtension>* extensions = nullptr;
+  bool extensionsSupported = false;
   int restoreTabs = 0;
 };
 

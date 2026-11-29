@@ -22,7 +22,13 @@ extern const GUID ICoreWebView2StateChangedEventHandler;
 extern const GUID ICoreWebView2_2;
 extern const GUID ICoreWebView2GetCookiesCompletedHandler;
 extern const GUID ICoreWebView2CallDevToolsProtocolMethodCompletedHandler;
+extern const GUID ICoreWebView2_13;
 extern const GUID ICoreWebView2_15;
+extern const GUID ICoreWebView2Profile7;
+extern const GUID ICoreWebView2ProfileAddBrowserExtensionCompletedHandler;
+extern const GUID ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler;
+extern const GUID ICoreWebView2BrowserExtensionEnableCompletedHandler;
+extern const GUID ICoreWebView2BrowserExtensionRemoveCompletedHandler;
 extern const GUID ICoreWebView2GetFaviconCompletedHandler;
 extern const GUID ICoreWebView2FaviconChangedEventHandler;
 
@@ -31,6 +37,7 @@ extern const GUID ICoreWebView2_8;
 extern const GUID ICoreWebView2_19;
 extern const GUID ICoreWebView2_24;
 extern const GUID ICoreWebView2EnvironmentOptions;
+extern const GUID ICoreWebView2EnvironmentOptions6;
 
 }  // namespace iid
 }  // namespace f4w

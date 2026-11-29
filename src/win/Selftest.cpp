@@ -291,6 +291,33 @@ void MainWindow::SelftestTick() {
     if (elapsed < 500) return;
     ++checksTotal_;
     if (cookieCount_ == 0) ++checksPassed_;
+
+    // Extension manager round trip against a generated fixture.
+    const std::wstring fixture = TempDir() + L"\\For4er-selftest-ext";
+    EnsureDirectory(fixture);
+    WriteFileUtf8(fixture + L"\\manifest.json",
+                  R"({"manifest_version":3,"name":"For4er Selftest","version":"1.0","permissions":["storage"]})");
+    InstallExtension(fixture);
+
+    selftestPhase_ = 8;
+    selftestPhaseAt_ = now;
+    return;
+  }
+
+  if (selftestPhase_ == 8) {
+    if (elapsed < 1800) return;
+    ++checksTotal_;
+    if (extensions_.size() == 1 && !extensions_.front().id.empty()) ++checksPassed_;
+    if (!extensions_.empty()) RemoveExtension(extensions_.front().id);
+    selftestPhase_ = 9;
+    selftestPhaseAt_ = now;
+    return;
+  }
+
+  if (selftestPhase_ == 9) {
+    if (elapsed < 900) return;
+    ++checksTotal_;
+    if (extensions_.empty()) ++checksPassed_;
     FinishSelftest(true, checksPassed_ == checksTotal_ ? L"ok" : L"checks-failed");
   }
 }

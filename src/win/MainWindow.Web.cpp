@@ -11,6 +11,7 @@
 #include "core/search.h"
 #include "core/url.h"
 #include "version.h"
+#include "win/DefaultBrowser.h"
 #include "win/InternalPages.h"
 #include "win/Image.h"
 #include "win/MainWindow.h"
@@ -268,6 +269,7 @@ void MainWindow::OnControllerReady(uint64_t id, ICoreWebView2Controller* control
     forgetApplied_ = true;
     ApplyForgetSites();
   }
+  if (!extensionsSynced_) SyncExtensions();
   RefreshTabVisibility();
   Layout();
   ApplyBounds();
@@ -589,6 +591,8 @@ void MainWindow::Navigate(Tab& tab, const std::wstring& url) {
                                Utf8ToWide(record.state), record.received, record.total});
     }
     ctx.downloads = &downloadViews;
+    ctx.extensions = &extensions_;
+    ctx.extensionsSupported = ExtensionsSupported();
     std::wstring html = BuildInternalPage(f4::InternalPage(utf8), ctx);
     tab.webview->NavigateToString(html.c_str());
   } else {
@@ -620,6 +624,10 @@ void MainWindow::SelectTab(size_t index) {
 void MainWindow::CloseTab(uint64_t id) {
   const int index = IndexOf(id);
   if (index < 0) return;
+  if (!tabs_[index]->url.empty()) {
+    closedTabs_.push_back(tabs_[index]->url);
+    if (closedTabs_.size() > 10) closedTabs_.erase(closedTabs_.begin());
+  }
   if (tabs_[index]->favicon) DestroyIcon(tabs_[index]->favicon);
   if (tabs_[index]->controller) tabs_[index]->controller->Close();
   tabs_.erase(tabs_.begin() + index);
@@ -660,7 +668,7 @@ void MainWindow::RefreshTabVisibility() {
   // Game mode parks every background tab. Outside game mode only the active tab is
   // woken; idle tabs stay parked so the auto-discard sweep can keep saving memory.
   for (auto& tab : tabs_) {
-    if (tab->web8) tab->web8->put_IsMuted(gameActive_ ? TRUE : FALSE);
+    if (tab->web8) tab->web8->put_IsMuted((tab->muted || gameActive_) ? TRUE : FALSE);
   }
   if (gameActive_ && cfg_.suspendBackground) {
     for (auto& tab : tabs_)
@@ -789,6 +797,19 @@ void MainWindow::OnInternalMessage(uint64_t tabId, const std::wstring& msg) {
       if (Tab* tab = FindTab(tabId)) {
         if (f4::InternalPage(WideToUtf8(tab->url)) == "downloads") Navigate(*tab, tab->url);
       }
+    }
+    return;
+  }
+  if (msg.rfind(L"f4:ext:", 0) == 0) {
+    const std::wstring rest = msg.substr(7);
+    const size_t colon = rest.find(L':');
+    if (colon != std::wstring::npos) {
+      const std::wstring action = rest.substr(0, colon);
+      const std::wstring value = rest.substr(colon + 1);
+      if (action == L"add") InstallExtension(value);
+      else if (action == L"enable") SetExtensionEnabled(WideToUtf8(value), true);
+      else if (action == L"disable") SetExtensionEnabled(WideToUtf8(value), false);
+      else if (action == L"remove") RemoveExtension(WideToUtf8(value));
     }
     return;
   }
@@ -925,6 +946,35 @@ void MainWindow::ToggleFullscreen() {
 
 void MainWindow::NewTabCommand() { AddTab(Utf8ToWide(cfg_.homepage), true); }
 
+void MainWindow::ReopenClosedTab() {
+  if (closedTabs_.empty()) {
+    SetToast(L"No recently closed tabs", 1500);
+    return;
+  }
+  const std::wstring url = closedTabs_.back();
+  closedTabs_.pop_back();
+  AddTab(url, true);
+}
+
+void MainWindow::ToggleTabMute(uint64_t id) {
+  Tab* tab = FindTab(id);
+  if (!tab) return;
+  tab->muted = !tab->muted;
+  if (tab->web8) tab->web8->put_IsMuted((tab->muted || gameActive_) ? TRUE : FALSE);
+  SetToast(tab->muted ? L"Tab muted" : L"Tab unmuted", 1200);
+  InvalidateChrome();
+}
+
+void MainWindow::SetAsDefaultBrowser() {
+  const std::wstring exe = ExeDir() + L"\\for4er.exe";
+  if (!RegisterBrowserCapabilities(exe)) {
+    SetToast(L"Could not register For4er as a browser", 3000);
+    return;
+  }
+  SetToast(L"Pick For4er in the Windows default-apps page.", 5000);
+  OpenDefaultAppsSettings();
+}
+
 void MainWindow::CycleTab(int delta) {
   if (tabs_.empty()) return;
   const int n = static_cast<int>(tabs_.size());
@@ -969,6 +1019,7 @@ void MainWindow::ShowMainMenu() {
   AppendMenuW(menu, MF_STRING, kCmdHistory, L"History");
   AppendMenuW(menu, MF_STRING, kCmdBookmarks, L"Bookmarks");
   AppendMenuW(menu, MF_STRING, kCmdDownloads, L"Downloads");
+  AppendMenuW(menu, MF_STRING, kCmdExtensions, L"Extensions");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings");
   AppendMenuW(menu, MF_STRING, kCmdAbout, L"About For4er");
@@ -976,6 +1027,7 @@ void MainWindow::ShowMainMenu() {
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING | (gameActive_ ? MF_CHECKED : 0), kCmdGameMode, L"Game mode");
   AppendMenuW(menu, MF_STRING, kCmdZoomReset, L"Reset zoom");
+  AppendMenuW(menu, MF_STRING, kCmdDefaultBrowser, L"Set as default browser");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kCmdExit, L"Exit");
 
@@ -993,6 +1045,9 @@ void MainWindow::ShowTabMenu() {
   if (!menu) return;
   AppendMenuW(menu, MF_STRING, kCmdTabDuplicate, L"Duplicate tab");
   AppendMenuW(menu, MF_STRING, kCmdTabCopyUrl, L"Copy address");
+  const bool muted = (FindTab(contextTabId_) && FindTab(contextTabId_)->muted);
+  AppendMenuW(menu, MF_STRING | (muted ? MF_CHECKED : 0), kCmdTabMute,
+              muted ? L"Unmute tab" : L"Mute tab");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kCmdTabClose, L"Close tab");
   AppendMenuW(menu, MF_STRING, kCmdTabCloseOthers, L"Close other tabs");
@@ -1034,6 +1089,7 @@ void MainWindow::HandleAccelerator(int vk, bool ctrl, bool shift, bool alt, bool
   else if (ctrl && !shift && !alt && vk == 'R') Reload();
   else if (!ctrl && !shift && !alt && vk == VK_F5) Reload();
   else if (ctrl && vk == VK_TAB) CycleTab(shift ? -1 : 1);
+  else if (ctrl && shift && vk == 'T') ReopenClosedTab();
   else if (ctrl && !shift && vk >= '1' && vk <= '8') SelectTab(static_cast<size_t>(vk - '1'));
   else if (ctrl && !shift && vk == '9' && !tabs_.empty()) SelectTab(tabs_.size() - 1);
   else if (ctrl && vk == VK_OEM_COMMA) OpenSettings();
@@ -1079,6 +1135,7 @@ void MainWindow::SaveSession() {
     if (f4::IsInternalUrl(WideToUtf8(tab->url))) continue;
     out += "tab=" + WideToUtf8(tab->url) + "\n";
   }
+  SaveWindowState(&out);
   WriteFileUtf8(sessionPath_, out);
 }
 

@@ -2,7 +2,7 @@
 
 <img src="assets/for4er.png" width="72" height="72" alt="For4er icon">
 
-**A browser for people who play games.** Windows x64, v1.1.0.
+**A browser for people who play games.** Windows x64, v2.0.0.
 
 For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
 popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a
@@ -28,14 +28,21 @@ starts — and showing you the megabytes it actually got out of the way.
   theme, search engine, every game-mode toggle.
 - **Search engines** — DuckDuckGo, Google, Bing, Brave, Startpage, Yandex, Ecosia,
   Wikipedia, or your own template.
+- **Extensions** — install MV3 extensions from a folder, list them with their permissions,
+  enable/disable and remove. Files are copied into a managed folder; no store, no
+  auto-install. No toolbar icons/popups (a WebView2 limitation).
+- **Reopen closed tab** with `Ctrl+Shift+T` (last 10 tabs).
+- **Mute a tab** from its context menu; a small crossed-circle marks it.
+- **Window geometry** is remembered between runs, including maximized state.
+- **Set as default browser** from the menu: registers the capabilities and opens the
+  Windows default-apps page (Windows does not allow silent takeover).
 - **Find in page** (`Ctrl+F`) with match count, next/previous and Escape to clear.
 - **Bookmarks** — star button in the toolbar or `Ctrl+D`, listed at `for4er://bookmarks`.
 - **History** at `for4er://history`, recorded to a human-readable `history.tsv`.
 - **Downloads** at `for4er://downloads`, tracked from real download operations and kept
   across restarts.
 - **Privacy controls** — clear cookies, cache or history from Settings; cookies live in the
-  profile under the data folder.
-- **Per-site cookies** — clear one site's cookies now, or add it to "forget on start" so its
+  profile under the data folder.- **Per-site cookies** — clear one site's cookies now, or add it to "forget on start" so its
   cookies are dropped every time For4er launches.
 - **Crash recovery** — after an unclean exit the next start offers to restore the previous
   session instead of silently discarding or force-restoring it.
@@ -134,8 +141,8 @@ cmake --install build --prefix dist
 
 | Suite | Command | Covers |
 | --- | --- | --- |
-| `core` | `build\f4tests.exe` | URL grammar, host parsing, top sites, game matching, game-mode hysteresis, config validation, themes, search engines, storage paths, history, bookmarks, downloads store, Steam manifest parsing, tab-parking and tab-scroll math, version comparison, release JSON, sequence moves, formatting, accounting (298 checks) |
-| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip, find-in-page, history and bookmark storage, cookie add/clear round trip, toolbar command paths, favicon decoding (26 checks) |
+| `core` | `build\f4tests.exe` | URL grammar, host parsing, top sites, JSON, extension manifests, game matching, game-mode hysteresis, config validation, themes, search engines, storage paths, history, bookmarks, downloads store, Steam manifest parsing, tab-parking and tab-scroll math, version comparison, release JSON, sequence moves, formatting, accounting (323 checks) |
+| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip, find-in-page, history and bookmark storage, cookie add/clear, toolbar command paths, favicon decoding, extension install/remove (28 checks) |
 | `setup_roundtrip` | `scripts\test-install.ps1` | Silent install into a temp dir, file layout, running `--version`, silent uninstall cleanup |
 | `portable_paths` | `scripts\test-portable.ps1` | Marker file switches storage to `<exe>\data`; without it, AppData is used |
 
@@ -152,6 +159,7 @@ touches your profile.
 | `Ctrl+L` | Focus address bar |
 | `Ctrl+F` | Find in page (`Enter` next, `Shift+Enter` previous, `Esc` close) |
 | `Ctrl+D` | Bookmark / unbookmark the current page |
+| `Ctrl+Shift+T` | Reopen the last closed tab |
 | `Ctrl+R`, `F5` | Reload (stops while loading) |
 | `Alt+Left` / `Alt+Right` | Back / forward |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
@@ -164,7 +172,7 @@ touches your profile.
 | Middle-click a tab | Close it |
 | Drag a tab | Reorder it |
 | Double-click empty tab strip | New tab |
-| Right-click a tab | Duplicate, copy address, close, close others |
+| Right-click a tab | Duplicate, copy address, mute, close, close others |
 | Mouse wheel over tabs | Scroll the tab strip |
 
 ## Configuration
@@ -200,6 +208,11 @@ tab=for4er://stats
 forget=example.com       # cookies dropped for this host on every start
 ```
 
+Extensions are managed separately under `data\extensions\` (portable) or
+`%LOCALAPPDATA%\For4er\extensions\` (installed); `extensions.tsv` next to it records what is
+installed. Sources are copied at install time, so moving or editing the original folder does
+not break the browser.
+
 Game patterns are case-insensitive and support `*` and `?`.
 
 ## Performance
@@ -211,12 +224,12 @@ repeatedly and samples the OS process tree:
 powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -Runs 3
 ```
 
-Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 1.1.0:
+Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 2.0.0:
 
 | Metric | Value |
 | --- | --- |
-| First tab ready (`readyMs`) | ~219 ms |
-| Private memory, shell + engine | ~204 MB |
+| First tab ready (`readyMs`) | ~250 ms |
+| Private memory, shell + engine | ~208 MB |
 | Processes | 9 |
 | Shell process alone (no engine) | ~20 MB |
 
@@ -249,10 +262,8 @@ are throttled by WebView2, and game mode additionally demotes them to the low-me
 
 ## Roadmap
 
-- **1.x/2.x, Windows**: per-site cookie *blocking* is not exposed by WebView2, so only
-  clearing is offered; tab groups and a session manager UI remain open. **2.0 is the
-  extension manager**: the engine spike proved WebView2 runs MV3 extensions
-  (`docs/spikes/2026-11-29-engine-and-extensions.md`), so no CEF/Chromium fork is planned.
+- **2.x**: extension API coverage (storage/declarativeNetRequest/webRequest), a small curated
+  catalog, extension updates; tab groups and a session manager UI.
 - **Linux**: `src/core/` is already OS-independent. The shell needs a GTK/CEF port; the
   WebView2 engine does not exist on Linux, so the Windows shell cannot be reused.
 

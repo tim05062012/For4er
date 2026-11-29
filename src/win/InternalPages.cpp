@@ -117,6 +117,7 @@ std::wstring Nav() {
   return L"<p class=\"muted\"><a href=\"#\" data-url=\"for4er://bookmarks\">Bookmarks</a> &middot; "
          L"<a href=\"#\" data-url=\"for4er://history\">History</a> &middot; "
          L"<a href=\"#\" data-url=\"for4er://downloads\">Downloads</a> &middot; "
+         L"<a href=\"#\" data-url=\"for4er://extensions\">Extensions</a> &middot; "
          L"<a href=\"#\" data-url=\"for4er://settings\">Settings</a> &middot; "
          L"<a href=\"#\" data-url=\"for4er://stats\">Usage</a></p>";
 }
@@ -225,6 +226,65 @@ if (filter) filter.addEventListener('input', () => {
 });
 )JS";
   return Page(L"History", body, script);
+}
+
+std::wstring ExtensionPage(const f4::Config& cfg, const PageContext& ctx) {
+  std::wstring body = ThemeStyle(cfg) + L"<h1>Extensions</h1>";
+
+  if (!ctx.extensionsSupported) {
+    body += L"<div class=\"card\"><div class=\"empty\">This WebView2 runtime does not "
+            L"support browser extensions. Update Microsoft Edge WebView2 and try again.</div></div>";
+  } else {
+    body += L"<div class=\"card\"><div class=\"row\"><span class=\"k\">Install from folder"
+            L"</span><span><input id=\"path\" placeholder=\"C:\\ext\\my-extension\" "
+            L"style=\"width:300px;padding:8px 10px\"> "
+            L"<button id=\"add\">Install</button></span></div></div>";
+
+    if (!ctx.extensions || ctx.extensions->empty()) {
+      body += L"<div class=\"card\"><div class=\"empty\">No extensions installed.</div></div>";
+    } else {
+      body += L"<div class=\"card\">";
+      for (const InstalledExtension& ext : *ctx.extensions) {
+        const std::wstring name = EscapeHtml(Utf8ToWide(ext.name));
+        const std::wstring version = EscapeHtml(Utf8ToWide(ext.version));
+        const std::wstring permissions = EscapeHtml(Utf8ToWide(ext.permissions));
+        const std::wstring id = EscapeHtml(Utf8ToWide(ext.id));
+
+        body += L"<div class=\"row\"><span class=\"k\">" + name +
+                L" <span class=\"small dim\">v" + version + L"</span></span><span>";
+        if (!ext.id.empty()) {
+          if (ext.enabled) body += L"<button data-act=\"disable\" data-id=\"" + id +
+                                     L"\" style=\"padding:4px 10px;font-size:12px\">Disable</button> ";
+          else body += L"<button data-act=\"enable\" data-id=\"" + id +
+                        L"\" style=\"padding:4px 10px;font-size:12px\">Enable</button> ";
+          body += L"<button data-act=\"remove\" data-id=\"" + id +
+                  L"\" style=\"padding:4px 10px;font-size:12px\">Remove</button>";
+        } else {
+          body += L"<span class=\"dim small\">not loaded</span>";
+        }
+        body += L"</span></div>";
+        body += L"<div class=\"row\"><span class=\"v small dim\" style=\"word-break:break-all\">" +
+                permissions + L"</span></div>";
+      }
+      body += L"</div>";
+    }
+  }
+
+  body += L"<div class=\"muted\">Extensions run inside the page and can read or change the "
+          L"sites you visit. For4er installs from a folder into its own managed copy; there is "
+          L"no store and nothing is installed automatically.</div>";
+  body += Nav();
+
+  std::wstring script = std::wstring(kNavScript) + LR"JS(
+const add = document.getElementById('add');
+if (add) add.addEventListener('click', () => {
+  const path = document.getElementById('path').value.trim();
+  if (path) post('f4:ext:add:' + path);
+});
+for (const b of document.querySelectorAll('[data-act]'))
+  b.addEventListener('click', () => post('f4:ext:' + b.dataset.act + ':' + b.dataset.id));
+)JS";
+  return Page(L"Extensions", body, script);
 }
 
 std::wstring Restore(const f4::Config& cfg, int count) {
@@ -555,6 +615,7 @@ std::wstring BuildInternalPage(const std::string& page, const PageContext& ctx) 
     return Bookmarks(cfg, ctx.bookmarks ? *ctx.bookmarks : kEmpty);
   }
   if (page == "restore") return Restore(cfg, ctx.restoreTabs);
+  if (page == "extensions") return ExtensionPage(cfg, ctx);
   if (page == "downloads") {
     static const std::vector<DownloadView> kEmpty;
     return Downloads(cfg, ctx.downloads ? *ctx.downloads : kEmpty);
