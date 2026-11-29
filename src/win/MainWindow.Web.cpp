@@ -258,6 +258,7 @@ void MainWindow::OnControllerReady(uint64_t id, ICoreWebView2Controller* control
     WireTab(id);
     tab->ready = true;
     Navigate(*tab, tab->url);
+
   }
 
   controller->put_Bounds(Rc(contentRect_));

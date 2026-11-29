@@ -29,3 +29,30 @@ the docs say so.
 
 **Tab dragging** reuses the existing strip geometry: capture, 6 px threshold, `MoveItem`,
 and the session order is the visible order. No ghost image library, no animation.
+
+## 0012 — Extensions stay on WebView2; 2.0 is a manager, not an engine switch
+
+**Status:** accepted (2026-11-29), spike `docs/spikes/2026-11-29-engine-and-extensions.md`
+
+The 2.0 plan assumed Chrome extensions required CEF or a Chromium fork. The spike disproved
+that: WebView2 exposes `ICoreWebView2Profile7::{AddBrowserExtension, GetBrowserExtensions}`
+and runs MV3 content scripts once `AreBrowserExtensionsEnabled` is set on
+`ICoreWebView2EnvironmentOptions6` before environment creation. Verified on runtime
+158.0.4370.45 with a local page and a real content script (`hr=0`, title changed).
+
+Consequences:
+
+- No engine change. CEF would cost weeks (MSVC toolchain, CEF build, shell rewrite) and
+  still lacks extension *UI* surfaces, exactly like WebView2.
+- 2.0 = extension manager: install from a folder/zip into a managed directory, list,
+  enable/disable, remove, show manifest permissions, curated catalog. Extensions are
+  copied, not referenced in place, because editing a referenced folder uninstalls them.
+- The feature must be feature-detected (`ICoreWebView2Profile7` + runtime version) and fail
+  closed on older runtimes.
+- A follow-up spike must confirm the APIs real extensions need (`chrome.storage`,
+  `declarativeNetRequest`, `webRequest`) before release notes can claim Chrome extension
+  compatibility. Content scripts alone are proven.
+
+Rejected: Chromium fork (months of infrastructure for a 0.4 MB shell), CEF migration (same
+limitations, more build pain), and pretending "extensions unsupported" was permanent.
+

@@ -250,9 +250,9 @@ are throttled by WebView2, and game mode additionally demotes them to the low-me
 ## Roadmap
 
 - **1.x/2.x, Windows**: per-site cookie *blocking* is not exposed by WebView2, so only
-  clearing is offered; tab groups, a session manager UI, and extension support remain open
-  questions. **2.0 is reserved for the engine change** (extensions require leaving
-  WebView2); no feature release will be numbered 2.0 before that.
+  clearing is offered; tab groups and a session manager UI remain open. **2.0 is the
+  extension manager**: the engine spike proved WebView2 runs MV3 extensions
+  (`docs/spikes/2026-11-29-engine-and-extensions.md`), so no CEF/Chromium fork is planned.
 - **Linux**: `src/core/` is already OS-independent. The shell needs a GTK/CEF port; the
   WebView2 engine does not exist on Linux, so the Windows shell cannot be reused.
 
