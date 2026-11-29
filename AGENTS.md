@@ -1,6 +1,6 @@
 # AGENTS.md
 
-For4er — a browser for gamers. v1.0.2, Windows x64. Native Win32 shell + WebView2
+For4er — a browser for gamers. v1.0.3, Windows x64. Native Win32 shell + WebView2
 (Chromium) rendering. Not CEF: see `docs/DECISIONS.md` (no MSVC on the build host, and the
 WebView2 runtime is already present, so the binary stays ~0.4 MB).
 
@@ -23,15 +23,18 @@ of those, it is probably bloat. Themes must stay flat and quiet: one accent, no 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test   # fetch SDK, configure, build, ctest
 powershell -ExecutionPolicy Bypass -File scripts\bench.ps1         # the only source of perf numbers
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1       # dist/: portable zip, setup exe, notes
 .\build\f4tests.exe                                                # core unit tests
 .\build\for4er.exe --selftest out.json                             # real-browser integration check
+.\build\for4er.exe --open https://example.com                      # launch with a URL
 powershell -ExecutionPolicy Bypass -File scripts\make-icon.ps1     # regenerate assets/for4er.ico
 ```
 
 `--selftest` launches Chromium, opens tabs, verifies navigation, tab lifecycle, game-mode
-enter/exit, and the settings round-trip (JS → host → config file → palette). 16 checks; it
-writes JSON and exits 0 only if all pass. `ctest` runs it as `browser_selftest`. It uses its
-own storage under `%TEMP%\For4er-selftest`, so it can mutate settings safely.
+enter/exit, the settings round-trip, find-in-page against a fixture page, and history
+storage. 18 checks; it writes JSON and exits 0 only if all pass. `ctest` runs it as
+`browser_selftest`. It uses its own storage under `%TEMP%\For4er-selftest`, so it can
+mutate settings safely.
 
 `ctest` runs four suites: `core`, `browser_selftest`, `setup_roundtrip` (silent install +
 uninstall into a temp dir) and `portable_paths` (marker file switches storage to
@@ -78,9 +81,10 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
 - Internal pages are `NavigateToString` HTML (`src/win/InternalPages.cpp`). They talk to the
   shell with `chrome.webview.postMessage("f4:...")`:
   `f4:search:`, `f4:goto:`, `f4:stats`, `f4:openconfig`, `f4:reload`,
-  `f4:set:<key>=<value>`. The host replies with `PostWebMessageAsJson` (`f4stats`,
-  `f4saved`). Scripts run in these pages, so `ExecuteScript` in the selftest is the way to
-  drive the UI headlessly.
+  `f4:set:<key>=<value>`, `f4:find:<count>:<index>`, `f4:clearhistory`, `f4:steamscan`,
+  `f4:showpath:<path>`, `f4:openpath:<path>`. The host replies with `PostWebMessageAsJson`
+  (`f4stats`, `f4saved` with an optional `steamAdded`). Scripts run in these pages, so
+  `ExecuteScript` in the selftest is the way to drive the UI headlessly.
 - One shared environment, one `CoreWebView2Controller` per tab, creation serialised through
   `createQueue_`. Never create controllers concurrently.
 
@@ -94,6 +98,21 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   UI code directly.
 - `f4::EffectiveSearchTemplate` is the one place that resolves engine → URL template.
 - Internal pages inherit the theme through CSS variables injected by `ThemeStyle`.
+
+## Background work
+
+- Tabs carry `lastActiveMs`. `DiscardIdleTabs` (15 s housekeeping timer) parks tabs idle for
+  `discard_after` minutes via `f4::SelectTabsToPark`. `RefreshTabVisibility` only wakes the
+  active tab, so parked background tabs stay parked; game-mode exit explicitly unparks all.
+- History is appended on successful navigation to `history.tsv` under the data root. It is
+  plain escaped TSV (`f4::SerializeHistory`), capped at 5000 entries.
+- Session snapshots are written when the tab set changes (signature compare), not only on
+  close, so a crash loses at most one change.
+- Downloads are tracked in memory from `DownloadStarting` + `StateChanged`; the WebView2
+  download UI is left enabled. The list resets with the process.
+- Steam scanning reads `HKCU\Software\Valve\Steam\SteamPath`, `libraryfolders.vdf` and
+  `appmanifest_*.acf`, then ranks executables with `f4::PickGameExecutable`. It only adds
+  rules; it never edits existing ones.
 
 ## Testing rules
 
@@ -120,28 +139,27 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
 
 ## Releasing
 
+CI (`.github/workflows/build.yml`) builds and tests every push, uploads artifacts, and on a
+`v*` tag publishes the release with both assets. To release locally:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test
-cmake --install build --prefix dist
-Compress-Archive dist\for4er.exe,dist\WebView2Loader.dll,dist\README.md,dist\for4er.portable `
-  dist\for4er-<ver>-win64.zip -Force
-Copy-Item build\For4erSetup.exe dist\For4erSetup-<ver>.exe
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1
 git add -A; git commit -m "..."
 git tag v<ver>; git push origin main --tags
-gh release create v<ver> dist\for4er-<ver>-win64.zip dist\For4erSetup-<ver>.exe `
-  --title "For4er <ver>" --notes-file dist\release-notes.md
 ```
 
-The repository contains source only: `build/`, `dist/`, `vendor/webview2/` and
-`bench/results.json` are ignored. Binaries belong in release assets.
+`package.ps1` produces `dist/for4er-<ver>-win64.zip`, `dist/For4erSetup-<ver>.exe` and
+`dist/release-notes.md` (curated text from `docs/releases/v<ver>.md` plus SHA256). The
+repository contains source only; binaries belong in release assets.
 
 ## Layout
 
-- `src/core/` — url, config (+ `ApplySetting`), theme, search, paths, game matching +
-  game-mode state machine, format, metrics
-- `src/win/` — `main.cpp` entry, `MainWindow*.cpp` (chrome/tabs/web/game/settings),
-  `WebHost` (loader + env options), `ProcStats`, `Power`, `Store`, `InternalPages`,
-  `Trace`, `Selftest`
+- `src/core/` — url, config (+ `ApplySetting`), theme, search, paths, history, steam
+  manifests, tab parking, game matching + game-mode state machine, format, metrics
+- `src/win/` — `main.cpp` entry, `MainWindow*.cpp` (chrome/tabs/web/game/settings/find/
+  history), `WebHost` (loader + env options), `SteamScan`, `ProcStats`, `Power`, `Store`,
+  `InternalPages`, `Trace`, `Selftest`
 - `src/setup/` — installer/uninstaller
 - `tests/` — dependency-free core tests
 - `scripts/` — build, bench, icon, SDK fetch, IID generator, install/portable tests

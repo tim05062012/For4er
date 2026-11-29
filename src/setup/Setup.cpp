@@ -59,10 +59,6 @@ void Log(const std::wstring& line) {
   CloseHandle(file);
 }
 
-bool FileExistsW(const std::wstring& path) {
-  const DWORD attrs = GetFileAttributesW(path.c_str());
-  return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
-}
 
 std::wstring KnownFolder(REFKNOWNFOLDERID id) {
   PWSTR raw = nullptr;

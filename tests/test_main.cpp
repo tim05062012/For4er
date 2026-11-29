@@ -7,9 +7,12 @@
 #include "core/config.h"
 #include "core/format.h"
 #include "core/game.h"
+#include "core/history.h"
 #include "core/metrics.h"
 #include "core/paths.h"
 #include "core/search.h"
+#include "core/steam.h"
+#include "core/tabs.h"
 #include "core/theme.h"
 #include "core/url.h"
 #include "version.h"
@@ -349,12 +352,135 @@ void TestPaths() {
   CHECK_WSTR(trimmed.config, L"D:/Games/For4er\\data\\for4er.ini");
 }
 
+void TestHistory() {
+  GROUP("history");
+  std::vector<f4::HistoryEntry> list;
+  f4::PushHistory(&list, {1000, "https://a.example", "A"});
+  f4::PushHistory(&list, {2000, "https://b.example", "B\twith\ttabs\nand\\slashes"});
+  CHECK_EQ(static_cast<int>(list.size()), 2);
+  CHECK_STR(list.front().url, "https://b.example");
+
+  // Same URL soon after a redirect/reload updates instead of duplicating.
+  f4::PushHistory(&list, {3000, "https://b.example", "B renamed"});
+  CHECK_EQ(static_cast<int>(list.size()), 2);
+  CHECK_STR(list.front().title, "B renamed");
+
+  // Outside the 5 s window it is a new visit.
+  f4::PushHistory(&list, {9000, "https://b.example", "B again"});
+  CHECK_EQ(static_cast<int>(list.size()), 3);
+
+  // Cap.
+  std::vector<f4::HistoryEntry> capped;
+  for (int i = 0; i < 10; ++i)
+    f4::PushHistory(&capped, {static_cast<uint64_t>(i) * 100000, "https://x/" + std::to_string(i), "x"},
+                    3);
+  CHECK_EQ(static_cast<int>(capped.size()), 3);
+  CHECK_STR(capped.front().url, "https://x/9");
+
+  // Round trip with escaping.
+  const std::string text = f4::SerializeHistory(list);
+  auto parsed = f4::ParseHistory(text);
+  CHECK_EQ(static_cast<int>(parsed.size()), static_cast<int>(list.size()));
+  CHECK_STR(parsed.front().url, list.front().url);
+  CHECK_STR(parsed.front().title, list.front().title);
+  CHECK_EQ(static_cast<long long>(parsed.front().timeMs),
+           static_cast<long long>(list.front().timeMs));
+
+  // Junk lines are skipped, comments allowed.
+  auto junk = f4::ParseHistory("# comment\nnot-a-line\n100\turl\t\n\tbad\t\n");
+  CHECK_EQ(static_cast<int>(junk.size()), 1);
+  CHECK_STR(junk.front().url, "url");
+
+  // Search is case-insensitive over url and title.
+  auto hits = f4::SearchHistory(list, "renamed");
+  CHECK_EQ(static_cast<int>(hits.size()), 1);
+  auto byUrl = f4::SearchHistory(list, "A.EXAMPLE");
+  CHECK_EQ(static_cast<int>(byUrl.size()), 1);
+  CHECK_EQ(static_cast<int>(f4::SearchHistory(list, "no-such-thing").size()), 0);
+}
+
+void TestSteamParsing() {
+  GROUP("steam");
+  const std::string vdf =
+      "\"libraryfolders\"\n{\n"
+      "\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t\t\"label\"\t\t\"\"\n\t}\n"
+      "\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n\t}\n}\n";
+  auto libs = f4::ParseSteamLibraryFolders(vdf);
+  CHECK_EQ(static_cast<int>(libs.size()), 2);
+  CHECK_STR(libs[0], "C:\\Program Files (x86)\\Steam");
+  CHECK_STR(libs[1], "D:\\SteamLibrary");
+
+  const std::string acf =
+      "\"AppState\"\n{\n"
+      "\t\"appid\"\t\t\"730\"\n"
+      "\t\"name\"\t\t\"Counter-Strike 2\"\n"
+      "\t\"installdir\"\t\t\"Counter-Strike Global Offensive\"\n"
+      "}\n";
+  f4::SteamAppManifest manifest;
+  CHECK(f4::ParseSteamAppManifest(acf, &manifest));
+  CHECK_STR(manifest.appId, "730");
+  CHECK_STR(manifest.name, "Counter-Strike 2");
+  CHECK_STR(manifest.installDir, "Counter-Strike Global Offensive");
+
+  CHECK(!f4::ParseSteamAppManifest("\"AppState\"\n{\n}\n", &manifest));
+
+  // Executable heuristics.
+  CHECK_STR(f4::PickGameExecutable("Counter-Strike 2",
+                                   {"game/bin/win64/cs2.exe", "cs2.exe", "installer.exe"}),
+            "cs2.exe");
+  CHECK_STR(f4::PickGameExecutable("Cyberpunk 2077",
+                                   {"bin/x64/Cyberpunk2077.exe", "REDprelauncher.exe"}),
+            "bin/x64/Cyberpunk2077.exe");
+  CHECK_STR(f4::PickGameExecutable("Dota 2", {"game/bin/win64/dota2.exe"}), "game/bin/win64/dota2.exe");
+  CHECK_STR(f4::PickGameExecutable("Rust", {"RustClient.exe", "EasyAntiCheat/EasyAntiCheat.exe"}),
+            "RustClient.exe");
+  // Nothing plausible: do not guess.
+  CHECK_STR(f4::PickGameExecutable("Some Game", {"helper.exe", "vc_redist.x64.exe"}), "");
+  CHECK_STR(f4::PickGameExecutable("", {"a.exe"}), "");
+}
+
+void TestTabParking() {
+  GROUP("tab-parking");
+  std::vector<f4::TabActivity> tabs = {
+      {1, 0}, {2, 5000}, {3, 10000}, {4, 19000},
+  };
+  // now = 20s, idle threshold 5s: tabs 1 (20s idle), 2 (15s) and 3 (10s) qualify; 4 is fresh.
+  auto parked = f4::SelectTabsToPark(tabs, 20000, 5000, 4, 10);
+  CHECK_EQ(static_cast<int>(parked.size()), 3);
+  CHECK_EQ(static_cast<long long>(parked[0]), 1);
+  CHECK_EQ(static_cast<long long>(parked[1]), 2);
+  CHECK_EQ(static_cast<long long>(parked[2]), 3);
+
+  // Cap and ordering.
+  auto limited = f4::SelectTabsToPark(tabs, 20000, 5000, 0, 1);
+  CHECK_EQ(static_cast<int>(limited.size()), 1);
+  CHECK_EQ(static_cast<long long>(limited[0]), 1);
+
+  // The active tab is never parked, even if it is the oldest.
+  auto withActive = f4::SelectTabsToPark(tabs, 20000, 1000, 1, 10);
+  CHECK_EQ(static_cast<int>(withActive.size()), 3);
+  for (uint64_t id : withActive) CHECK(id != 1);
+
+  // Nothing old enough, and clock skew (future timestamp) must not qualify.
+  CHECK_EQ(static_cast<int>(f4::SelectTabsToPark(tabs, 20000, 60000, 0, 10).size()), 0);
+  std::vector<f4::TabActivity> skewed = {{9, 999999}};
+  CHECK_EQ(static_cast<int>(f4::SelectTabsToPark(skewed, 20000, 1000, 0, 10).size()), 0);
+  CHECK_EQ(static_cast<int>(f4::SelectTabsToPark({}, 20000, 1000, 0, 10).size()), 0);
+}
+
 void TestFormatAndMetrics() {  GROUP("metrics");
   CHECK_STR(f4::FormatBytes(512), "512 B");
   CHECK_STR(f4::FormatBytes(2048), "2 KB");
   CHECK_STR(f4::FormatBytes(300ull * 1024 * 1024), "300 MB");
   CHECK_STR(f4::FormatPercent(12.345), "12.3%");
   CHECK_STR(f4::FormatPercent(-3), "0.0%");
+
+  CHECK_STR(f4::FormatRelativeTime(5000, 5000), "just now");
+  CHECK_STR(f4::FormatRelativeTime(0, 30000), "just now");
+  CHECK_STR(f4::FormatRelativeTime(0, 5 * 60 * 1000), "5 min ago");
+  CHECK_STR(f4::FormatRelativeTime(0, 3 * 3600 * 1000), "3 h ago");
+  CHECK_STR(f4::FormatRelativeTime(0, 2 * 86400 * 1000), "2 d ago");
+  CHECK_STR(f4::FormatRelativeTime(0, 21 * 86400 * 1000), "3 w ago");
 
   std::vector<f4::ProcSample> procs = {
       {100 * 1024 * 1024ull, 50 * 1024 * 1024ull, 10'000'000},
@@ -392,6 +518,9 @@ int main() {
   TestSearchEngines();
   TestApplySetting();
   TestPaths();
+  TestHistory();
+  TestSteamParsing();
+  TestTabParking();
   TestFormatAndMetrics();
   std::printf("%d checks, %d failure(s)\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

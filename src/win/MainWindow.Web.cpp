@@ -1,15 +1,19 @@
 #include <objbase.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #include "core/search.h"
 #include "core/url.h"
 #include "version.h"
 #include "win/InternalPages.h"
 #include "win/MainWindow.h"
+#include "win/SteamScan.h"
 #include "win/Store.h"
 #include "win/Text.h"
+#include "win/Trace.h"
 #include "win/Trace.h"
 #include "win/WebView2Iids.h"
 
@@ -90,6 +94,7 @@ void MainWindow::OnEnvironmentReady(HRESULT hr, ICoreWebView2Environment* env) {
   }
   env_ = env;
   envReady_ = true;
+  envReadyMs_ = static_cast<int>(GetTickCount64() - createdAt_);
 
   if (selftest_) {
     AddTab(L"for4er://newtab", false);
@@ -233,6 +238,7 @@ void MainWindow::OnControllerReady(uint64_t id, ICoreWebView2Controller* control
   }
 
   controller->put_Bounds(Rc(contentRect_));
+  if (tab->lastActiveMs == 0) tab->lastActiveMs = GetTickCount64();
   if (firstReadyMs_ < 0) firstReadyMs_ = static_cast<int>(GetTickCount64() - createdAt_);
   RefreshTabVisibility();
   Layout();
@@ -306,6 +312,7 @@ void MainWindow::WireTab(uint64_t id) {
                if (!t) return S_OK;
                t->loading = false;
                t->navigated = true;
+               RecordHistory(*t);
                if (id == activeId_) UpdateAddressBar();
                InvalidateChrome();
                return S_OK;
@@ -396,14 +403,38 @@ void MainWindow::WireTab(uint64_t id) {
     AddHandler(wv4.Get(), &ICoreWebView2_4::add_DownloadStarting,
                iid::ICoreWebView2DownloadStartingEventHandler,
                [this](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* args) -> HRESULT {
-                 if (gameActive_ && cfg_.dndInGameMode) return S_OK;
+                 if (!args) return S_OK;
+
                  LPWSTR path = nullptr;
-                 if (args && SUCCEEDED(args->get_ResultFilePath(&path)) && path) {
-                   std::wstring file(path);
-                   CoTaskMemFree(path);
-                   const size_t slash = file.find_last_of(L"\\/");
-                   SetToast(L"Downloading " +
-                            (slash == std::wstring::npos ? file : file.substr(slash + 1)));
+                 args->get_ResultFilePath(&path);
+                 std::wstring file = path ? path : L"";
+                 if (path) CoTaskMemFree(path);
+
+                 DownloadView view;
+                 view.path = file;
+                 const size_t slash = file.find_last_of(L"\\/");
+                 view.name = slash == std::wstring::npos ? file : file.substr(slash + 1);
+                 view.state = L"in progress";
+                 downloads_.insert(downloads_.begin(), view);
+
+                 const bool quiet = gameActive_ && cfg_.dndInGameMode;
+                 if (!quiet && !file.empty()) SetToast(L"Downloading " + view.name);
+
+                 ComPtr<ICoreWebView2DownloadOperation> operation;
+                 if (SUCCEEDED(args->get_DownloadOperation(operation.GetAddressOf())) && operation) {
+                   AddHandler(operation.Get(), &ICoreWebView2DownloadOperation::add_StateChanged,
+                              iid::ICoreWebView2StateChangedEventHandler,
+                              [this, file](ICoreWebView2DownloadOperation* sender,
+                                           IUnknown*) -> HRESULT {
+                                COREWEBVIEW2_DOWNLOAD_STATE state =
+                                    COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                                INT64 received = 0, total = 0;
+                                sender->get_State(&state);
+                                sender->get_BytesReceived(&received);
+                                sender->get_TotalBytesToReceive(&total);
+                                UpdateDownload(file, state, received, total);
+                                return S_OK;
+                              });
                  }
                  return S_OK;
                });
@@ -422,14 +453,36 @@ void MainWindow::WireTab(uint64_t id) {
   }
 }
 
+void MainWindow::UpdateDownload(const std::wstring& path, COREWEBVIEW2_DOWNLOAD_STATE state,
+                                int64_t received, int64_t total) {
+  for (DownloadView& view : downloads_) {
+    if (lstrcmpiW(view.path.c_str(), path.c_str()) != 0) continue;
+    switch (state) {
+      case COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED: view.state = L"completed"; break;
+      case COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED: view.state = L"interrupted"; break;
+      default: view.state = L"in progress"; break;
+    }
+    if (received > 0) view.received = static_cast<uint64_t>(received);
+    if (total > 0) view.total = static_cast<uint64_t>(total);
+    return;
+  }
+}
+
 void MainWindow::Navigate(Tab& tab, const std::wstring& url) {
   tab.url = url;
   if (!tab.webview) return;
   const std::string utf8 = WideToUtf8(url);
   if (f4::IsInternalUrl(utf8)) {
-    std::wstring html = BuildInternalPage(f4::InternalPage(utf8), cfg_, configPath_,
-                                          api_.RuntimeVersion(), Utf8ToWide(FOR4ER_VERSION),
-                                          Paths().portable, Paths().dataRoot);
+    PageContext ctx;
+    ctx.cfg = &cfg_;
+    ctx.configPath = configPath_;
+    ctx.engineVersion = api_.RuntimeVersion();
+    ctx.version = Utf8ToWide(FOR4ER_VERSION);
+    ctx.dataRoot = Paths().dataRoot;
+    ctx.portable = Paths().portable;
+    ctx.history = &history_;
+    ctx.downloads = &downloads_;
+    std::wstring html = BuildInternalPage(f4::InternalPage(utf8), ctx);
     tab.webview->NavigateToString(html.c_str());
   } else {
     tab.webview->Navigate(url.c_str());
@@ -448,6 +501,7 @@ void MainWindow::NavigateAddress(const std::wstring& input) {
 void MainWindow::SelectTab(size_t index) {
   if (index >= tabs_.size()) return;
   activeId_ = tabs_[index]->id;
+  tabs_[index]->lastActiveMs = GetTickCount64();
   RefreshTabVisibility();
   Layout();
   ApplyBounds();
@@ -493,16 +547,21 @@ void MainWindow::RefreshTabVisibility() {
     tab->controller->put_IsVisible(tab->id == activeId_ ? TRUE : FALSE);
   }
 
-  // Game mode is the only time we park tabs: the active tab stays hot, the rest drop
-  // to the low-memory tier and get muted so they cannot fight game audio.
-  const bool park = gameActive_ && cfg_.suspendBackground;
-  parkedCount_ = 0;
+  // Game mode parks every background tab. Outside game mode only the active tab is
+  // woken; idle tabs stay parked so the auto-discard sweep can keep saving memory.
   for (auto& tab : tabs_) {
     if (tab->web8) tab->web8->put_IsMuted(gameActive_ ? TRUE : FALSE);
-    const bool shouldPark = park && tab->id != activeId_;
-    SetParked(*tab, shouldPark);
-    if (shouldPark) ++parkedCount_;
   }
+  if (gameActive_ && cfg_.suspendBackground) {
+    for (auto& tab : tabs_)
+      if (tab->id != activeId_) SetParked(*tab, true);
+  } else if (!gameActive_) {
+    if (Tab* active = ActiveTab()) SetParked(*active, false);
+  }
+
+  parkedCount_ = 0;
+  for (auto& tab : tabs_)
+    if (tab->parked) ++parkedCount_;
 }
 
 void MainWindow::ApplyBounds() {
@@ -557,6 +616,47 @@ void MainWindow::UpdateWindowTitle() {
 void MainWindow::OnInternalMessage(uint64_t tabId, const std::wstring& msg) {
   if (msg.rfind(L"f4:stats", 0) == 0) {
     if (Tab* tab = FindTab(tabId)) PushStatsTo(*tab);
+    return;
+  }
+  if (msg.rfind(L"f4:find:", 0) == 0) {
+    const std::wstring rest = msg.substr(8);
+    const size_t colon = rest.find(L':');
+    if (colon != std::wstring::npos) {
+      findTotal_ = _wtoi(rest.substr(0, colon).c_str());
+      findIndex_ = _wtoi(rest.substr(colon + 1).c_str());
+      InvalidateChrome();
+    }
+    return;
+  }
+  if (msg == L"f4:clearhistory") {
+    ClearHistory();
+    return;
+  }
+  if (msg.rfind(L"f4:showpath:", 0) == 0) {
+    const std::wstring args = L"/select,\"" + msg.substr(12) + L"\"";
+    ShellExecuteW(hwnd_, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    return;
+  }
+  if (msg.rfind(L"f4:openpath:", 0) == 0) {
+    OpenInShell(msg.substr(11));
+    return;
+  }
+  if (msg == L"f4:steamscan") {
+    int added = 0;
+    for (const SteamSuggestion& suggestion : ScanSteamLibrary()) {
+      bool exists = false;
+      for (const f4::GameRule& rule : cfg_.games) {
+        if (f4::ToLowerAscii(rule.exePattern) == f4::ToLowerAscii(suggestion.exe)) {
+          exists = true;
+          break;
+        }
+      }
+      if (exists) continue;
+      cfg_.games.push_back({suggestion.exe, "", suggestion.name});
+      ++added;
+    }
+    if (added > 0) SaveConfig();
+    if (Tab* tab = FindTab(tabId)) PostSaved(*tab, "", added);
     return;
   }
   if (msg.rfind(L"f4:set:", 0) == 0) {
@@ -669,6 +769,7 @@ void MainWindow::HandleAccelerator(int vk, bool ctrl, bool shift, bool alt, bool
   if (ctrl && !shift && !alt && vk == 'T') NewTabCommand();
   else if (ctrl && !shift && !alt && vk == 'W') CloseTab(activeId_);
   else if (ctrl && !shift && !alt && vk == 'L') FocusAddress();
+  else if (ctrl && !shift && !alt && vk == 'F') ShowFind(true);
   else if (ctrl && !shift && !alt && vk == 'R') Reload();
   else if (!ctrl && !shift && !alt && vk == VK_F5) Reload();
   else if (ctrl && vk == VK_TAB) CycleTab(shift ? -1 : 1);

@@ -152,17 +152,32 @@ bool MainWindow::CreateNativeWindow() {
     SetWindowSubclass(edit_, &MainWindow::EditProc, 1, reinterpret_cast<DWORD_PTR>(this));
   }
 
+  findEdit_ = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL | ES_LEFT, 0, 0, 100,
+                              24, hwnd_, reinterpret_cast<HMENU>(101), hinst_, nullptr);
+  if (findEdit_) {
+    SendMessageW(findEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
+    SendMessageW(findEdit_, 0x1501 /* EM_SETCUEBANNER */, TRUE,
+                 reinterpret_cast<LPARAM>(L"Find in page"));
+    SetWindowSubclass(findEdit_, &MainWindow::FindProc, 2, reinterpret_cast<DWORD_PTR>(this));
+  }
+
   SetTimer(hwnd_, kTimerGame, static_cast<UINT>(std::max(500, cfg_.pollMs)), nullptr);
   SetTimer(hwnd_, kTimerMetrics, 1000, nullptr);
   SetTimer(hwnd_, kTimerTick, 120, nullptr);
+  SetTimer(hwnd_, kTimerHousekeeping, 15000, nullptr);
 
+  LoadHistory();
   Layout();
   CreateEnvironment();
   return true;
 }
 
-void MainWindow::Show(int cmdShow) {
-  ShowWindow(hwnd_, cmdShow);
+void MainWindow::OpenUrl(const std::wstring& url) {
+  if (url.empty()) return;
+  AddTab(url, true);
+}
+
+void MainWindow::Show(int cmdShow) {  ShowWindow(hwnd_, cmdShow);
   UpdateWindow(hwnd_);
   if (Tab* tab = ActiveTab())
     if (tab->controller) tab->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -252,9 +267,17 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
           InvalidateChrome();
         }
         if (selftest_) SelftestTick();
+      } else if (wp == kTimerHousekeeping) {
+        DiscardIdleTabs();
+        MaybeSaveSession();
+        if (historyDirty_) SaveHistory();
       }
       return 0;
     case WM_COMMAND:
+      if (LOWORD(wp) == 101 && HIWORD(wp) == EN_CHANGE) {
+        ApplyFindQuery();
+        return 0;
+      }
       if (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS) InvalidateChrome();
       return 0;
     case WM_CTLCOLOREDIT: {
@@ -300,6 +323,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: {
       const int x = static_cast<short>(LOWORD(lp));
       const int y = static_cast<short>(HIWORD(lp));
+      if (findOn_ && findCloseRect_.Contains(x, y)) {
+        ShowFind(false);
+        return 0;
+      }
       for (size_t i = 0; i < tabs_.size(); ++i) {
         if (tabs_[i]->rect.Contains(x, y)) {
           if (tabs_[i]->closeRect.Contains(x, y)) CloseTab(tabs_[i]->id);
@@ -374,6 +401,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
       KillTimer(hwnd_, kTimerTick);
       if (!selftest_) SaveSession();
       CloseAllTabs();
+      SaveHistory();
       PostQuitMessage(0);
       return 0;
     default:
@@ -393,8 +421,9 @@ void MainWindow::Layout() {
   const int tabH = chromeHidden_ ? 0 : S(38);
   const int toolH = chromeHidden_ ? 0 : S(48);
   const int toastH = (!chromeHidden_ && toastOn_) ? S(28) : 0;
+  const int findH = (!chromeHidden_ && findOn_) ? S(32) : 0;
 
-  contentRect_ = {0, tabH + toolH + toastH, width, height - tabH - toolH - toastH};
+  contentRect_ = {0, tabH + toolH + toastH + findH, width, height - tabH - toolH - toastH - findH};
   if (contentRect_.h < 0) contentRect_.h = 0;
 
   const size_t count = tabs_.size();
@@ -431,6 +460,8 @@ void MainWindow::Layout() {
   hudRect_.w -= S(80);
 
   toastRect_ = {0, tabH + toolH, width, toastH};
+  findRect_ = {0, tabH + toolH + toastH, width, findH};
+  findCloseRect_ = {width - S(30), findRect_.y + S(6), S(20), S(20)};
 
   if (edit_) {
     if (chromeHidden_) {
@@ -439,6 +470,16 @@ void MainWindow::Layout() {
       ShowWindow(edit_, SW_SHOW);
       SetWindowPos(edit_, nullptr, addressRect_.x + S(10), addressRect_.y + S(6),
                    addressRect_.w - S(20), addressRect_.h - S(12), SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+  }
+
+  if (findEdit_) {
+    if (findOn_ && !chromeHidden_) {
+      ShowWindow(findEdit_, SW_SHOW);
+      SetWindowPos(findEdit_, nullptr, S(12), findRect_.y + S(4), std::min(S(300), width - S(180)),
+                   S(24), SWP_NOZORDER | SWP_NOACTIVATE);
+    } else {
+      ShowWindow(findEdit_, SW_HIDE);
     }
   }
 }
@@ -466,6 +507,7 @@ void MainWindow::Paint() {
   FillRectColor(mem, client, palette_.bg);
   DrawTabStrip(mem);
   DrawToolbar(mem);
+  DrawFindBar(mem);
   DrawToast(mem);
 
   if (tabs_.empty()) {
@@ -596,7 +638,8 @@ void MainWindow::DrawButton(HDC dc, int which, const Rect& r, bool enabled) {
 
 void MainWindow::DrawToolbar(HDC dc) {
   if (chromeHidden_) return;
-  const RECT bar{0, S(38), contentRect_.Right(), contentRect_.y - (toastOn_ ? S(28) : 0)};
+  const RECT bar{0, S(38), contentRect_.Right(),
+                 contentRect_.y - (toastOn_ ? S(28) : 0) - (findOn_ ? S(32) : 0)};
   FillRectColor(dc, bar, palette_.chrome);
 
   Tab* tab = ActiveTab();
@@ -649,8 +692,34 @@ void MainWindow::DrawToast(HDC dc) {
          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
-void MainWindow::SetToast(const std::wstring& text, int ms) {
-  toastOn_ = true;
+void MainWindow::DrawFindBar(HDC dc) {
+  if (!findOn_ || chromeHidden_) return;
+  const RECT bar{0, findRect_.y, findRect_.Right(), findRect_.y + findRect_.h};
+  FillRectColor(dc, bar, palette_.chrome);
+
+  const bool hasHits = findTotal_ > 0;
+  const std::wstring label =
+      hasHits ? std::to_wstring(findIndex_) + L"/" + std::to_wstring(findTotal_) : L"no matches";
+  TextIn(dc, fontSmall_, hasHits ? palette_.dim : palette_.danger, label,
+         MakeRect(S(324), bar.top, S(140), bar.bottom - bar.top),
+         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+  const int cx = findCloseRect_.x + findCloseRect_.w / 2;
+  const int cy = findCloseRect_.y + findCloseRect_.h / 2;
+  const int d = S(4);
+  HPEN pen = CreatePen(PS_SOLID, std::max(1, S(1)), palette_.dim);
+  HGDIOBJ oldPen = SelectObject(dc, pen);
+  MoveToEx(dc, cx - d, cy - d, nullptr);
+  LineTo(dc, cx + d, cy + d);
+  MoveToEx(dc, cx + d, cy - d, nullptr);
+  LineTo(dc, cx - d, cy + d);
+  SelectObject(dc, oldPen);
+  DeleteObject(pen);
+
+  FillRectColor(dc, MakeRect(0, bar.bottom - 1, bar.right, 1), palette_.line);
+}
+
+void MainWindow::SetToast(const std::wstring& text, int ms) {  toastOn_ = true;
   toastText_ = text;
   toastUntil_ = GetTickCount64() + static_cast<ULONGLONG>(ms);
   Layout();

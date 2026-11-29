@@ -70,13 +70,15 @@ void MainWindow::ApplySettingFromUi(const std::string& key, const std::string& v
   PostSaved(*tab, "");
 }
 
-void MainWindow::PostSaved(Tab& tab, const std::string& error) {
+void MainWindow::PostSaved(Tab& tab, const std::string& error, int steamAdded) {
   if (!tab.webview) return;
-  wchar_t json[768];
-  swprintf(json, 768, L"{\"f4saved\":true,\"error\":\"%s\",\"engineUrl\":\"%s\",\"theme\":\"%s\"}",
+  wchar_t json[896];
+  swprintf(json, 896,
+           L"{\"f4saved\":true,\"error\":\"%s\",\"engineUrl\":\"%s\",\"theme\":\"%s\","
+           L"\"steamAdded\":%d}",
            JsonEscape(Utf8ToWide(error)).c_str(),
            JsonEscape(Utf8ToWide(f4::EffectiveSearchTemplate(cfg_))).c_str(),
-           JsonEscape(Utf8ToWide(cfg_.theme)).c_str());
+           JsonEscape(Utf8ToWide(cfg_.theme)).c_str(), steamAdded);
   tab.webview->PostWebMessageAsJson(json);
 }
 

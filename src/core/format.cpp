@@ -28,4 +28,14 @@ std::string FormatPercent(double percent) {
   return buf;
 }
 
+std::string FormatRelativeTime(uint64_t thenMs, uint64_t nowMs) {
+  if (nowMs <= thenMs) return "just now";
+  const uint64_t seconds = (nowMs - thenMs) / 1000;
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return std::to_string(seconds / 60) + " min ago";
+  if (seconds < 86400) return std::to_string(seconds / 3600) + " h ago";
+  if (seconds < 7 * 86400) return std::to_string(seconds / 86400) + " d ago";
+  return std::to_string(seconds / (7 * 86400)) + " w ago";
+}
+
 }  // namespace f4

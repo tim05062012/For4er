@@ -10,8 +10,10 @@
 
 #include "core/config.h"
 #include "core/game.h"
+#include "core/history.h"
 #include "core/metrics.h"
 #include "win/Com.h"
+#include "win/InternalPages.h"
 #include "win/WebHost.h"
 
 namespace f4w {
@@ -26,6 +28,9 @@ class MainWindow {
   HWND hwnd() const { return hwnd_; }
   void Show(int cmdShow);
   bool SelftestSucceeded() const { return selftestOk_; }
+
+  // Opens a URL in a new tab, used by `for4er.exe --open <url>`.
+  void OpenUrl(const std::wstring& url);
 
   // Opens internal tabs, samples real usage, writes a JSON report and quits.
   void StartSelftest(const std::wstring& outPath);
@@ -49,6 +54,7 @@ class MainWindow {
     bool ready = false;
     bool navigated = false;
     bool parked = false;
+    uint64_t lastActiveMs = 0;
     Rect rect;
     Rect closeRect;
     ComPtr<ICoreWebView2Controller> controller;
@@ -67,6 +73,7 @@ class MainWindow {
   static constexpr UINT kTimerGame = 1;
   static constexpr UINT kTimerMetrics = 2;
   static constexpr UINT kTimerTick = 3;
+  static constexpr UINT kTimerHousekeeping = 4;
 
   struct Palette {
     COLORREF bg = 0, chrome = 0, tabActive = 0, tabHover = 0, line = 0;
@@ -111,6 +118,7 @@ class MainWindow {
   void DrawTabStrip(HDC dc);
   void DrawToolbar(HDC dc);
   void DrawToast(HDC dc);
+  void DrawFindBar(HDC dc);
   void DrawButton(HDC dc, int which, const Rect& r, bool enabled);
   void UpdateAddressBar();
   void UpdateWindowTitle();
@@ -142,7 +150,31 @@ class MainWindow {
   void ApplyTheme();
   void SaveConfig();
   void ApplySettingFromUi(const std::string& key, const std::string& value, uint64_t tabId);
-  void PostSaved(Tab& tab, const std::string& error);
+  void PostSaved(Tab& tab, const std::string& error, int steamAdded = -1);
+
+  // --- find in page
+  void ShowFind(bool show);
+  void ApplyFindQuery();
+  void FindStep(int delta);
+  void UpdateFindLabel();
+  static LRESULT CALLBACK FindProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+
+  // --- history
+  void LoadHistory();
+  void SaveHistory();
+  void RecordHistory(Tab& tab);
+  void ClearHistory();
+
+  // --- downloads
+  void UpdateDownload(const std::wstring& path, COREWEBVIEW2_DOWNLOAD_STATE state,
+                      int64_t received, int64_t total);
+
+  // --- steam
+  void ScanSteamAndAdd();
+
+  // --- background maintenance
+  void DiscardIdleTabs();
+  void MaybeSaveSession();
 
   // --- session
   void SaveSession();
@@ -155,6 +187,7 @@ class MainWindow {
   HINSTANCE hinst_ = nullptr;
   HWND hwnd_ = nullptr;
   HWND edit_ = nullptr;
+  HWND findEdit_ = nullptr;
   HFONT fontUi_ = nullptr;
   HFONT fontBold_ = nullptr;
   HFONT fontSmall_ = nullptr;
@@ -185,6 +218,8 @@ class MainWindow {
   Rect toastRect_;
   Rect hudRect_;
   Rect plusRect_;
+  Rect findRect_;
+  Rect findCloseRect_;
   int hoverBtn_ = -1;
   bool hoverGame_ = false;
   bool hoverPlus_ = false;
@@ -195,6 +230,16 @@ class MainWindow {
   bool toastOn_ = false;
   std::wstring toastText_;
   ULONGLONG toastUntil_ = 0;
+
+  bool findOn_ = false;
+  std::wstring findQuery_;
+  int findTotal_ = 0;
+  int findIndex_ = 0;
+
+  std::vector<f4::HistoryEntry> history_;
+  bool historyDirty_ = false;
+  std::vector<DownloadView> downloads_;
+  std::wstring sessionSignature_;
 
   f4::SystemSample metrics_;
   uint64_t prevCpu100ns_ = 0;
@@ -218,6 +263,7 @@ class MainWindow {
   int checksPassed_ = 0;
   ULONGLONG createdAt_ = 0;
   int firstReadyMs_ = -1;
+  int envReadyMs_ = -1;
   std::wstring lastError_;
 };
 

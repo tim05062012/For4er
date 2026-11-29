@@ -118,6 +118,7 @@ Config Config::Parse(std::string_view text, std::vector<std::string>* warnings) 
       else if (e.key == "switch_workspace") c.switchWorkspace = ParseBool(e.value, c.switchWorkspace);
       else if (e.key == "lower_priority") c.lowerPriorityInGameMode = ParseBool(e.value, c.lowerPriorityInGameMode);
       else if (e.key == "poll_ms") c.pollMs = std::clamp(ParseInt(e.value, c.pollMs), 250, 30000);
+      else if (e.key == "discard_after") c.discardAfterMinutes = std::clamp(ParseInt(e.value, c.discardAfterMinutes), 0, 1440);
       else if (e.key == "theme") {
         if (e.value.empty() || f4::FindTheme(e.value)) {
           if (!e.value.empty()) c.theme = e.value;
@@ -179,6 +180,7 @@ std::string Config::Serialize() const {
   out += std::string("switch_workspace=") + (switchWorkspace ? "1" : "0") + "\n";
   out += std::string("lower_priority=") + (lowerPriorityInGameMode ? "1" : "0") + "\n";
   out += "poll_ms=" + std::to_string(pollMs) + "\n";
+  out += "discard_after=" + std::to_string(discardAfterMinutes) + "\n";
   out += "\n# exe pattern = workspace name (blank = no tab switching)\n";
   out += "[games]\n";
   for (const GameRule& g : games) out += g.exePattern + "=" + g.workspace + "\n";
@@ -228,6 +230,12 @@ bool Config::ApplySetting(std::string_view key, std::string_view value, std::str
   if (k == "search") {
     if (v.empty()) return fail("search template cannot be empty");
     search = v;
+    return true;
+  }
+  if (k == "discard_after") {
+    const int n = ParseInt(v, -1);
+    if (n < 0 || n > 1440) return fail("discard_after must be between 0 and 1440 minutes");
+    discardAfterMinutes = n;
     return true;
   }
   if (k == "poll_ms") {

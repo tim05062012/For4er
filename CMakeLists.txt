@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(For4er VERSION 1.0.2 LANGUAGES CXX)
+project(For4er VERSION 1.0.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,6 +34,9 @@ add_library(f4core STATIC
   src/core/theme.cpp
   src/core/search.cpp
   src/core/paths.cpp
+  src/core/history.cpp
+  src/core/steam.cpp
+  src/core/tabs.cpp
 )
 target_include_directories(f4core PUBLIC
   ${F4_SRC_DIR}
@@ -47,6 +50,10 @@ add_executable(for4er WIN32
   src/win/MainWindow.cpp
   src/win/MainWindow.Web.cpp
   src/win/MainWindow.Game.cpp
+  src/win/MainWindow.Settings.cpp
+  src/win/MainWindow.Find.cpp
+  src/win/MainWindow.History.cpp
+  src/win/SteamScan.cpp
   src/win/WebHost.cpp
   src/win/InternalPages.cpp
   src/win/ProcStats.cpp

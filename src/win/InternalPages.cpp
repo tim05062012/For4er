@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "core/format.h"
 #include "core/search.h"
 #include "core/theme.h"
 #include "win/Text.h"
@@ -22,7 +23,7 @@ body{
   display:flex; align-items:center; justify-content:center;
   -webkit-font-smoothing:antialiased;
 }
-.wrap{width:min(760px,92vw);padding:32px 0}
+.wrap{width:min(820px,92vw);padding:32px 0}
 h1{font-size:15px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 18px}
 h2{font-size:13px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin:22px 0 10px}
 a{color:var(--accent);text-decoration:none}
@@ -32,6 +33,12 @@ a:hover{text-decoration:underline}
 .row:last-child{border-bottom:0}
 .k{color:var(--dim)}
 .v{font-variant-numeric:tabular-nums;text-align:right}
+.small{font-size:12px}
+.dim{color:var(--dim)}
+.hit{display:block;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.hit:last-child{border-bottom:0}
+.hit-url{display:block;color:var(--dim);font-size:12px;word-break:break-all}
+.hit-time{float:right;color:var(--dim);font-size:12px;padding-left:12px}
 input[type=text],input[type=number],input:not([type]){
   background:var(--field);border:1px solid var(--line);border-radius:10px;
   color:var(--text);font:inherit;padding:12px 14px;outline:none
@@ -51,6 +58,7 @@ button{
 button:hover{border-color:var(--accent);color:#fff}
 .muted{color:var(--dim);font-size:13px;margin-top:14px}
 .status{min-height:20px;margin-top:12px;font-size:13px}
+.empty{color:var(--dim);font-size:14px;padding:18px 0;text-align:center}
 )CSS";
 
 std::wstring EscapeHtml(const std::wstring& in) {
@@ -87,29 +95,106 @@ std::wstring ThemeStyle(const f4::Config& cfg) {
          L";}</style>";
 }
 
+std::wstring Nav() {
+  return L"<p class=\"muted\"><a href=\"#\" data-url=\"for4er://history\">History</a> &middot; "
+         L"<a href=\"#\" data-url=\"for4er://downloads\">Downloads</a> &middot; "
+         L"<a href=\"#\" data-url=\"for4er://settings\">Settings</a> &middot; "
+         L"<a href=\"#\" data-url=\"for4er://stats\">Usage</a></p>";
+}
+
+const wchar_t* kNavScript = LR"JS(
+function post(m){ chrome.webview.postMessage(m); }
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-url]');
+  if (!a) return;
+  e.preventDefault();
+  post('f4:goto:' + a.dataset.url);
+});
+)JS";
+
 std::wstring NewTab(const f4::Config& cfg) {
   std::wstring body = ThemeStyle(cfg) + LR"HTML(
 <h1>For4er</h1>
 <input id="q" placeholder="Search or enter address" autofocus
        autocomplete="off" spellcheck="false">
 <div class="muted">
-  Ctrl+T new tab &middot; Ctrl+L address bar &middot; Ctrl+Shift+G game mode &middot;
-  <a href="#" onclick="post('f4:goto:for4er://settings');return false">settings</a>
+  Ctrl+T new tab &middot; Ctrl+L address bar &middot; Ctrl+F find &middot; Ctrl+Shift+G game mode
 </div>
 )HTML";
-  std::wstring script = LR"JS(
-function post(m){ chrome.webview.postMessage(m); }
+  std::wstring script = std::wstring(kNavScript) + LR"JS(
 const q = document.getElementById('q');
 q.addEventListener('keydown', e => {
   if (e.key === 'Enter' && q.value.trim()) post('f4:search:' + q.value);
 });
 )JS";
-  return Page(L"New tab", body, script);
+  return Page(L"New tab", body + Nav(), script);
 }
 
-std::wstring Settings(const f4::Config& cfg, const std::wstring& configPath,
-                      const std::wstring& engineVersion, bool portable,
-                      const std::wstring& dataRoot) {
+std::wstring History(const f4::Config& cfg, const std::vector<f4::HistoryEntry>& entries) {
+  std::wstring body = ThemeStyle(cfg) + L"<h1>History</h1>";
+
+  if (entries.empty()) {
+    body += L"<div class=\"card\"><div class=\"empty\">Nothing yet. Pages you visit show up here.</div></div>";
+  } else {
+    body += L"<div class=\"card\">";
+    size_t shown = 0;
+    for (const f4::HistoryEntry& e : entries) {
+      if (shown++ >= 200) break;
+      const std::wstring url = Utf8ToWide(e.url);
+      const std::wstring title = e.title.empty() ? url : Utf8ToWide(e.title);
+      body += L"<a href=\"#\" class=\"hit\" data-url=\"" + EscapeHtml(url) + L"\">" +
+              EscapeHtml(title) + L"<span class=\"hit-url\">" + EscapeHtml(url) + L"</span></a>";
+    }
+    body += L"</div>";
+    body += L"<p><button id=\"clear\">Clear history</button></p>";
+  }
+  body += Nav();
+
+  std::wstring script = std::wstring(kNavScript) + LR"JS(
+const clear = document.getElementById('clear');
+if (clear) clear.addEventListener('click', () => post('f4:clearhistory'));
+)JS";
+  return Page(L"History", body, script);
+}
+
+std::wstring FormatDownloadSize(const DownloadView& d) {
+  std::wstring size = Utf8ToWide(f4::FormatBytes(d.received));
+  if (d.total > 0) size += L" / " + Utf8ToWide(f4::FormatBytes(d.total));
+  return size;
+}
+
+std::wstring Downloads(const f4::Config& cfg, const std::vector<DownloadView>& items) {
+  std::wstring body = ThemeStyle(cfg) + L"<h1>Downloads</h1>";
+  if (items.empty()) {
+    body += L"<div class=\"card\"><div class=\"empty\">No downloads in this session.</div></div>";
+  } else {
+    body += L"<div class=\"card\">";
+    for (const DownloadView& d : items) {
+      body += L"<div class=\"row\"><span class=\"k\">" + EscapeHtml(d.name) + L"</span><span class=\"v\">" +
+              EscapeHtml(d.state) + L" &middot; " + EscapeHtml(FormatDownloadSize(d)) + L"</span></div>";
+      body += L"<div class=\"row\"><span class=\"v small dim\" style=\"word-break:break-all\">" +
+              EscapeHtml(d.path) + L"</span><span style=\"white-space:nowrap\">";
+      body += L"<button data-act=\"open\" data-path=\"" + EscapeHtml(d.path) + L"\">Open</button> ";
+      body += L"<button data-act=\"folder\" data-path=\"" + EscapeHtml(d.path) +
+              L"\">Show folder</button>";
+      body += L"</span></div>";
+    }
+    body += L"</div>";
+  }
+  body += Nav();
+
+  std::wstring script = std::wstring(kNavScript) + LR"JS(
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const path = b.dataset.path;
+  post((b.dataset.act === 'open' ? 'f4:openpath:' : 'f4:showpath:') + path);
+});
+)JS";
+  return Page(L"Downloads", body, script);
+}
+
+std::wstring Settings(const f4::Config& cfg, const PageContext& ctx) {
   std::wstring body = ThemeStyle(cfg) + L"<h1>Settings</h1>";
 
   body += L"<h2>Appearance</h2><div class=\"card\"><div class=\"row\">"
@@ -155,21 +240,41 @@ std::wstring Settings(const f4::Config& cfg, const std::wstring& configPath,
   body += L"<div class=\"row\"><span class=\"k\">Game detection interval (ms)</span>"
           L"<input id=\"poll_ms\" type=\"number\" min=\"250\" max=\"30000\" step=\"50\" "
           L"style=\"width:110px\" value=\"" +
-          std::to_wstring(cfg.pollMs) + L"\"></div></div>";
+          std::to_wstring(cfg.pollMs) + L"\"></div>";
+  body += L"<div class=\"row\"><span class=\"k\">Auto-park idle tabs after (minutes, 0 = off)</span>"
+          L"<input id=\"discard_after\" type=\"number\" min=\"0\" max=\"1440\" step=\"1\" "
+          L"style=\"width:110px\" value=\"" +
+          std::to_wstring(cfg.discardAfterMinutes) + L"\"></div>";
+  body += L"</div>";
 
-  body += L"<h2>Config file</h2><div class=\"card\">";
+  body += L"<h2>Games</h2><div class=\"card\">";
+  if (cfg.games.empty()) {
+    body += L"<div class=\"empty\">No game rules yet.</div>";
+  } else {
+    for (const f4::GameRule& g : cfg.games) {
+      body += L"<div class=\"row\"><span class=\"k\">" + EscapeHtml(Utf8ToWide(g.exePattern)) +
+              L"</span><span class=\"v\">" +
+              (g.workspace.empty() ? L"<span class=\"dim\">no workspace</span>"
+                                   : EscapeHtml(Utf8ToWide(g.workspace))) +
+              L"</span></div>";
+    }
+  }
+  body += L"</div><p><button id=\"steam\">Scan Steam library</button></p>";
+
+  body += L"<h2>Storage</h2><div class=\"card\">";
   body += L"<div class=\"row\"><span class=\"k\">Mode</span><span class=\"v\">" +
-          std::wstring(portable ? L"Portable" : L"Installed") + L"</span></div>";
+          std::wstring(ctx.portable ? L"Portable" : L"Installed") + L"</span></div>";
   body += L"<div class=\"row\"><span class=\"k\">Data folder</span>"
           L"<span class=\"v\" style=\"word-break:break-all\">" +
-          EscapeHtml(dataRoot.empty() ? configPath : dataRoot) + L"</span></div></div>";
+          EscapeHtml(ctx.dataRoot.empty() ? ctx.configPath : ctx.dataRoot) + L"</span></div></div>";
   body += L"<p><button id=\"openconfig\">Open config file</button> "
           L"<button id=\"reload\">Reload from disk</button></p>";
   body += L"<div id=\"status\" class=\"status muted\">Changes save immediately.</div>";
-  body += L"<div class=\"muted\">Chromium " + EscapeHtml(engineVersion) +
+  body += L"<div class=\"muted\">Chromium " + EscapeHtml(ctx.engineVersion) +
           L" &middot; no account, no sync, no telemetry.</div>";
+  body += Nav();
 
-  std::wstring script = LR"JS(
+  std::wstring script = std::wstring(kNavScript) + LR"JS(
 const status = document.getElementById('status');
 function report(ok, msg) {
   status.textContent = msg;
@@ -178,18 +283,26 @@ function report(ok, msg) {
 for (const el of document.querySelectorAll('select, input')) {
   el.addEventListener('change', () => {
     const v = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value;
-    chrome.webview.postMessage('f4:set:' + el.id + '=' + v);
+    post('f4:set:' + el.id + '=' + v);
   });
 }
 document.getElementById('openconfig').addEventListener('click',
-  () => chrome.webview.postMessage('f4:openconfig'));
+  () => post('f4:openconfig'));
 document.getElementById('reload').addEventListener('click',
-  () => chrome.webview.postMessage('f4:reload'));
+  () => post('f4:reload'));
+document.getElementById('steam').addEventListener('click', () => {
+  report(true, 'Scanning Steam library...');
+  post('f4:steamscan');
+});
 chrome.webview.addEventListener('message', e => {
   const d = e.data;
   if (!d || !d.f4saved) return;
   if (d.error) { report(false, d.error); return; }
   if (d.engineUrl) document.getElementById('engineUrl').textContent = d.engineUrl;
+  if (typeof d.steamAdded === 'number' && d.steamAdded >= 0) {
+    report(true, d.steamAdded === 0 ? 'No new games found.' : 'Added ' + d.steamAdded + ' game(s).');
+    return;
+  }
   report(true, 'Saved.');
 });
 )JS";
@@ -227,13 +340,12 @@ std::wstring Stats(const f4::Config& cfg) {
   <div class="row"><span class="k">CPU (all browser processes)</span><span class="v" id="cpu">--</span></div>
   <div class="row"><span class="k">Processes</span><span class="v" id="procs">--</span></div>
   <div class="row"><span class="k">Tabs</span><span class="v" id="tabs">--</span></div>
-  <div class="row"><span class="k">Game mode</span><span class="v" id="game">--</span></div>
   <div class="row"><span class="k">Parked tabs</span><span class="v" id="parked">--</span></div>
+  <div class="row"><span class="k">Game mode</span><span class="v" id="game">--</span></div>
 </div>
 <div class="muted">Numbers come from the OS process tree, not from an estimate.</div>
 )HTML";
-  std::wstring script = LR"JS(
-function post(m){ chrome.webview.postMessage(m); }
+  std::wstring script = std::wstring(kNavScript) + LR"JS(
 chrome.webview.addEventListener('message', e => {
   const d = e.data;
   if (!d || !d.f4stats) return;
@@ -247,18 +359,24 @@ chrome.webview.addEventListener('message', e => {
 setInterval(() => post('f4:stats'), 800);
 post('f4:stats');
 )JS";
-  return Page(L"Live usage", body, script);
+  return Page(L"Live usage", body + Nav(), script);
 }
 
 }  // namespace
 
-std::wstring BuildInternalPage(const std::string& page, const f4::Config& cfg,
-                               const std::wstring& configPath, const std::wstring& engineVersion,
-                               const std::wstring& version, bool portable,
-                               const std::wstring& dataRoot) {
-  if (page == "settings") return Settings(cfg, configPath, engineVersion, portable, dataRoot);
-  if (page == "about") return About(cfg, version, engineVersion);
+std::wstring BuildInternalPage(const std::string& page, const PageContext& ctx) {
+  const f4::Config& cfg = *ctx.cfg;
+  if (page == "settings") return Settings(cfg, ctx);
+  if (page == "about") return About(cfg, ctx.version, ctx.engineVersion);
   if (page == "stats") return Stats(cfg);
+  if (page == "history") {
+    static const std::vector<f4::HistoryEntry> kEmpty;
+    return History(cfg, ctx.history ? *ctx.history : kEmpty);
+  }
+  if (page == "downloads") {
+    static const std::vector<DownloadView> kEmpty;
+    return Downloads(cfg, ctx.downloads ? *ctx.downloads : kEmpty);
+  }
   return NewTab(cfg);
 }
 

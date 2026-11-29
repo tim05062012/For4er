@@ -30,6 +30,7 @@ struct Config {
   bool switchWorkspace = true;     // swap tab sets per game
   bool lowerPriorityInGameMode = true;
   int pollMs = 1500;
+  int discardAfterMinutes = 15;  // 0 = never auto-park background tabs
   std::vector<GameRule> games;
   std::vector<Workspace> workspaces;
 

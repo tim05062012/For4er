@@ -2,7 +2,7 @@
 
 <img src="assets/for4er.png" width="72" height="72" alt="For4er icon">
 
-**A browser for people who play games.** Windows x64, v1.0.2.
+**A browser for people who play games.** Windows x64, v1.0.3.
 
 For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
 popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a
@@ -28,6 +28,13 @@ starts — and showing you the megabytes it actually got out of the way.
   theme, search engine, every game-mode toggle.
 - **Search engines** — DuckDuckGo, Google, Bing, Brave, Startpage, Yandex, Ecosia,
   Wikipedia, or your own template.
+- **Find in page** (`Ctrl+F`) with match count, next/previous and Escape to clear.
+- **History** at `for4er://history`, recorded to a human-readable `history.tsv`.
+- **Downloads** at `for4er://downloads`, tracked from the real download operations.
+- **Steam library scan** — reads installed `appmanifest_*.acf` files, guesses each game's
+  executable, and adds the rules in one click instead of typing exe names.
+- **Idle tab parking** — background tabs idle past a configurable timeout drop into the
+  low-memory tier automatically, not only while a game runs.
 - **Live usage readout** — real numbers from the OS process tree in the toolbar and at
   `for4er://stats`.
 - **Keyboard first** — no mouse required for navigation.
@@ -88,6 +95,7 @@ Run from a local build:
 
 ```powershell
 .\build\for4er.exe
+.\build\for4er.exe --open https://example.com
 .\build\for4er.exe --paths     # shows portable vs installed storage locations
 .\build\for4er.exe --version
 ```
@@ -102,8 +110,8 @@ cmake --install build --prefix dist
 
 | Suite | Command | Covers |
 | --- | --- | --- |
-| `core` | `build\f4tests.exe` | URL grammar, game matching, game-mode hysteresis, config round-trip and settings validation, themes, search engines, storage paths, formatting, accounting (173 checks) |
-| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip through JS → host → config file (16 checks) |
+| `core` | `build\f4tests.exe` | URL grammar, game matching, game-mode hysteresis, config round-trip and settings validation, themes, search engines, storage paths, history storage, Steam manifest parsing, tab-parking policy, formatting, accounting (222 checks) |
+| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip, find-in-page, history storage (18 checks) |
 | `setup_roundtrip` | `scripts\test-install.ps1` | Silent install into a temp dir, file layout, running `--version`, silent uninstall cleanup |
 | `portable_paths` | `scripts\test-portable.ps1` | Marker file switches storage to `<exe>\data`; without it, AppData is used |
 
@@ -118,6 +126,7 @@ touches your profile.
 | --- | --- |
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `Ctrl+L` | Focus address bar |
+| `Ctrl+F` | Find in page (`Enter` next, `Shift+Enter` previous, `Esc` close) |
 | `Ctrl+R`, `F5` | Reload (stops while loading) |
 | `Alt+Left` / `Alt+Right` | Back / forward |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
@@ -149,6 +158,7 @@ dnd=1                    # mute + block notifications during game mode
 switch_workspace=1       # apply per-game tab sets
 lower_priority=1         # below-normal priority + EcoQoS while gaming
 poll_ms=1500
+discard_after=15         # auto-park idle background tabs after N minutes (0 = off)
 
 [games]
 cs2.exe=CS2              # exe pattern = workspace name (blank = no tab swap)
@@ -170,14 +180,18 @@ repeatedly and samples the OS process tree:
 powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -Runs 3
 ```
 
-Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-28 on 1.0.2:
+Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 1.0.3:
 
 | Metric | Value |
 | --- | --- |
-| First tab ready (`readyMs`) | ~235 ms |
-| Private memory, shell + engine | ~191 MB |
+| First tab ready (`readyMs`) | ~0.24 s idle, ~0.5 s with the agent/build running |
+| Private memory, shell + engine | ~200 MB |
 | Processes | 8 |
 | Shell process alone (no engine) | ~20 MB |
+
+Startup is sensitive to machine load: the 1.0.2 release measures the same ~0.53 s under
+identical load, so compare runs on an idle machine. `--selftest` also reports `envMs`
+(environment startup) for this reason.
 
 Definitions: *private* is the summed committed private bytes of For4er's process tree
 (the number the OS charges to the app). *Working set* is also reported by the selftest but
@@ -204,8 +218,8 @@ are throttled by WebView2, and game mode additionally demotes them to the low-me
 
 ## Roadmap
 
-- **1.x, Windows**: downloads page, history, find-in-page, crash recovery, custom
-  shortcuts.
+- **1.x, Windows**: bookmarks, tab overflow/reordering, crash-recovery prompt, find
+  highlighting for the current match, code signing.
 - **Linux**: `src/core/` is already OS-independent. The shell needs a GTK/CEF port; the
   WebView2 engine does not exist on Linux, so the Windows shell cannot be reused.
 

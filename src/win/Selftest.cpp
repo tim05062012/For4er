@@ -1,4 +1,4 @@
-﻿#include <cstdio>
+#include <cstdio>
 
 #include "core/format.h"
 #include "core/search.h"
@@ -74,6 +74,18 @@ void MainWindow::SelftestTick() {
     check(fileOk && saved.find("theme=abyss") != std::string::npos &&
           saved.find("engine=google") != std::string::npos);
 
+    // Storage round trip: a visited URL ends up in history.tsv.
+    if (Tab* tab = ActiveTab()) {
+      const std::wstring savedUrl = tab->url;
+      tab->url = L"https://example.com/selftest";
+      RecordHistory(*tab);
+      tab->url = savedUrl;
+    }
+    SaveHistory();
+    bool historyFileOk = false;
+    const std::string historyFile = ReadFileUtf8(Paths().dataRoot + L"\\history.tsv", &historyFileOk);
+    check(historyFileOk && historyFile.find("selftest") != std::string::npos);
+
     // Lifecycle paths that no pure unit test can reach.
     int navigated = 0;
     bool sawTitle = false;
@@ -119,7 +131,33 @@ void MainWindow::SelftestTick() {
   }
 
   if (selftestPhase_ == 3) {
-    if (elapsed < 800) return;
+    if (elapsed < 500) return;
+    // Find in page against a controlled document, driven through the real find bar.
+    if (Tab* tab = ActiveTab()) {
+      if (tab->webview) {
+        tab->webview->NavigateToString(
+            L"<html><body><p>needle one</p><p>needle two</p></body></html>");
+      }
+    }
+    selftestPhase_ = 4;
+    selftestPhaseAt_ = now;
+    return;
+  }
+
+  if (selftestPhase_ == 4) {
+    if (elapsed < 400) return;
+    ShowFind(true);
+    if (findEdit_) SetWindowTextW(findEdit_, L"needle");
+    selftestPhase_ = 5;
+    selftestPhaseAt_ = now;
+    return;
+  }
+
+  if (selftestPhase_ == 5) {
+    if (elapsed < 700) return;
+    ++checksTotal_;
+    if (findTotal_ == 2 && findIndex_ == 1) ++checksPassed_;
+    ShowFind(false);
     FinishSelftest(true, checksPassed_ == checksTotal_ ? L"ok" : L"checks-failed");
   }
 }
@@ -133,11 +171,11 @@ void MainWindow::FinishSelftest(bool ok, const std::wstring& detail) {
   wchar_t json[1024];
   swprintf(json, 1024,
            L"{\"ok\":%s,\"detail\":\"%s\",\"version\":\"%s\",\"tabs\":%d,\"ready\":%d,"
-           L"\"checks\":%d,\"checksPassed\":%d,\"readyMs\":%d,\"workingSetBytes\":%llu,"
+           L"\"checks\":%d,\"checksPassed\":%d,\"readyMs\":%d,\"envMs\":%d,\"workingSetBytes\":%llu,"
            L"\"privateBytes\":%llu,\"cpuPercent\":%.1f,\"processes\":%d,\"engine\":\"%s\"}",
            selftestOk_ ? L"true" : L"false", detail.c_str(),
            Utf8ToWide(FOR4ER_VERSION).c_str(), static_cast<int>(tabs_.size()), ready,
-           checksTotal_, checksPassed_, firstReadyMs_,
+           checksTotal_, checksPassed_, firstReadyMs_, envReadyMs_,
            static_cast<unsigned long long>(metrics_.workingSetBytes),
            static_cast<unsigned long long>(metrics_.privateBytes), metrics_.cpuPercent,
            metrics_.processCount, api_.RuntimeVersion().c_str());

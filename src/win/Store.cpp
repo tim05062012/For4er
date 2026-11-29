@@ -1,8 +1,9 @@
-﻿#include "win/Store.h"
+#include "win/Store.h"
 
 #include <windows.h>
 #include <shellapi.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 
@@ -45,6 +46,12 @@ void InitPaths(const std::wstring& overrideRoot) {
 }
 
 const f4::AppPaths& Paths() { return g_paths; }
+
+uint64_t NowUnixMs() {
+  using namespace std::chrono;
+  return static_cast<uint64_t>(
+      duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
+}
 
 bool EnsureDirectory(const std::wstring& path) {
   if (path.empty()) return false;

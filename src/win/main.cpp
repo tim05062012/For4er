@@ -1,4 +1,4 @@
-﻿#include <windows.h>
+#include <windows.h>
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -55,6 +55,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
   bool selftest = false;
   bool showPaths = false;
   std::wstring selftestPath = L"selftest.json";
+  std::wstring initialUrl;
   for (int i = 1; i < argc; ++i) {
     const std::wstring arg = argv[i];
     if (arg == L"--selftest") {
@@ -62,6 +63,8 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
       if (i + 1 < argc) selftestPath = argv[i + 1];
     } else if (arg == L"--paths") {
       showPaths = true;
+    } else if (arg == L"--open") {
+      if (i + 1 < argc) initialUrl = argv[++i];
     } else if (arg == L"--version") {
       PrintToConsole(std::wstring(L"For4er ") + f4w::Utf8ToWide(FOR4ER_VERSION));
       if (argv) LocalFree(argv);
@@ -70,6 +73,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
       PrintToConsole(L"For4er " + f4w::Utf8ToWide(FOR4ER_VERSION) +
                      L"\n  for4er.exe                 launch\n"
                      L"  for4er.exe --selftest out  headless verification, writes JSON\n"
+                     L"  for4er.exe --open <url>    open a URL\n"
                      L"  for4er.exe --paths         show storage locations (portable vs installed)\n"
                      L"  for4er.exe --version       print version");
       if (argv) LocalFree(argv);
@@ -140,6 +144,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
 
   window->Show(SW_SHOW);
   if (selftest) window->StartSelftest(selftestPath);
+  else if (!initialUrl.empty()) window->OpenUrl(initialUrl);
 
   MSG msg{};
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

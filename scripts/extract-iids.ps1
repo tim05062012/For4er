@@ -19,6 +19,7 @@ $wanted = @(
   'ICoreWebView2ProcessFailedEventHandler',
   'ICoreWebView2WebMessageReceivedEventHandler',
   'ICoreWebView2AcceleratorKeyPressedEventHandler',
+  'ICoreWebView2StateChangedEventHandler',
   'ICoreWebView2NotificationReceivedEventHandler',
   'ICoreWebView2_4',
   'ICoreWebView2_8',

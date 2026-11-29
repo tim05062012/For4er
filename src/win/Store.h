@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 #include "core/paths.h"
@@ -7,6 +8,8 @@ namespace f4w {
 
 std::wstring ExeDir();
 std::wstring TempDir();
+
+uint64_t NowUnixMs();
 
 // Resolves config/session/profile locations. Portable mode is on when a
 // `for4er.portable` marker sits next to the executable, or when overrideRoot is given

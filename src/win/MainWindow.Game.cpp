@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "core/format.h"
+#include "core/tabs.h"
 #include "core/url.h"
 #include "win/MainWindow.h"
 #include "win/Power.h"
@@ -69,6 +70,7 @@ void MainWindow::ExitGameMode() {
   gameActive_ = false;
 
   if (cfg_.lowerPriorityInGameMode) SetEcoMode(false);
+  for (auto& tab : tabs_) SetParked(*tab, false);
   RefreshTabVisibility();
 
   const f4::Savings savings{gameBaselineBytes_, metrics_.privateBytes, parked};
@@ -145,6 +147,43 @@ void MainWindow::PushStatsTo(Tab& tab) {
 
 void MainWindow::PushStatsToAll() {
   for (auto& tab : tabs_) PushStatsTo(*tab);
+}
+
+void MainWindow::DiscardIdleTabs() {
+  if (gameActive_ || cfg_.discardAfterMinutes <= 0 || tabs_.empty()) return;
+  const uint64_t now = GetTickCount64();
+  std::vector<f4::TabActivity> activity;
+  activity.reserve(tabs_.size());
+  for (const auto& tab : tabs_) activity.push_back({tab->id, tab->lastActiveMs});
+
+  const uint64_t idleMs = static_cast<uint64_t>(cfg_.discardAfterMinutes) * 60000ull;
+  bool changed = false;
+  for (uint64_t id : f4::SelectTabsToPark(activity, now, idleMs, activeId_, 8)) {
+    Tab* tab = FindTab(id);
+    if (!tab) continue;
+    if (tab->parked) continue;
+    SetParked(*tab, true);
+    changed = true;
+  }
+  if (!changed) return;
+
+  parkedCount_ = 0;
+  for (const auto& tab : tabs_)
+    if (tab->parked) ++parkedCount_;
+  InvalidateChrome();
+}
+
+void MainWindow::MaybeSaveSession() {
+  std::wstring signature;
+  for (const auto& tab : tabs_) {
+    if (tab->url.empty()) continue;
+    if (f4::IsInternalUrl(WideToUtf8(tab->url))) continue;
+    signature += tab->url;
+    signature.push_back(L'\n');
+  }
+  if (signature == sessionSignature_) return;
+  sessionSignature_ = signature;
+  if (!selftest_) SaveSession();
 }
 
 }  // namespace f4w
