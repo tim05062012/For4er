@@ -15,4 +15,7 @@ struct TabActivity {
 std::vector<uint64_t> SelectTabsToPark(const std::vector<TabActivity>& tabs, uint64_t nowMs,
                                        uint64_t idleMs, uint64_t activeId, size_t maxParked);
 
+// Horizontal tab-strip scroll: 0 when everything fits, never negative, never past the end.
+int ClampTabScroll(int desired, int contentWidth, int viewWidth);
+
 }  // namespace f4

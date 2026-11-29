@@ -5,8 +5,11 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cmath>
 
+#include "core/downloads.h"
 #include "core/format.h"
+#include "core/tabs.h"
 #include "core/url.h"
 #include "version.h"
 #include "win/InternalPages.h"
@@ -167,6 +170,8 @@ bool MainWindow::CreateNativeWindow() {
   SetTimer(hwnd_, kTimerHousekeeping, 15000, nullptr);
 
   LoadHistory();
+  LoadBookmarks();
+  LoadDownloads();
   Layout();
   CreateEnvironment();
   return true;
@@ -347,9 +352,25 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case kForward: GoForward(); return 0;
         case kReload: Reload(); return 0;
         case kHome: GoHome(); return 0;
+        case kStar: ToggleBookmarkForActive(); return 0;
         default: break;
       }
       return 0;
+    }
+    case WM_MOUSEWHEEL: {
+      RECT client{};
+      GetClientRect(hwnd_, &client);
+      POINT point{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
+      ScreenToClient(hwnd_, &point);
+      if (!chromeHidden_ && point.y >= 0 && point.y < S(38)) {
+        const int delta = GET_WHEEL_DELTA_WPARAM(wp);
+        tabScrollX_ = f4::ClampTabScroll(tabScrollX_ - delta / 2, tabContentWidth_,
+                                         std::max(0, static_cast<int>(client.right) - S(48)));
+        Layout();
+        InvalidateChrome();
+        return 0;
+      }
+      break;
     }
     case WM_LBUTTONDBLCLK: {
       const int x = static_cast<short>(LOWORD(lp));
@@ -431,7 +452,9 @@ void MainWindow::Layout() {
   int tabW = S(210);
   if (count > 0) tabW = std::min(S(210), available / static_cast<int>(count));
   tabW = std::max(S(92), std::min(tabW, S(210)));
-  int x = S(6);
+  tabContentWidth_ = static_cast<int>(count) * tabW + S(12);
+  tabScrollX_ = f4::ClampTabScroll(tabScrollX_, tabContentWidth_, available);
+  int x = S(6) - tabScrollX_;
   for (size_t i = 0; i < count; ++i) {
     Tab& tab = *tabs_[i];
     tab.rect = {x, S(5), tabW - S(2), tabH - S(9)};
@@ -626,6 +649,28 @@ void MainWindow::DrawButton(HDC dc, int which, const Rect& r, bool enabled) {
       LineTo(dc, cx - u + S(1), cy + u);
       LineTo(dc, cx + u - S(1), cy + u);
       LineTo(dc, cx + u - S(1), cy - S(1));
+      break;
+    }
+    case kStar: {
+      POINT points[10];
+      const double radius = u + S(1);
+      for (int i = 0; i < 10; ++i) {
+        const double angle = -3.14159265358979 / 2.0 + i * 3.14159265358979 / 5.0;
+        const double r = (i % 2 == 0) ? radius : radius * 0.45;
+        points[i] = POINT{cx + static_cast<LONG>(std::cos(angle) * r),
+                          cy + static_cast<LONG>(std::sin(angle) * r)};
+      }
+      if (ActiveIsBookmarked()) {
+        HBRUSH fill = CreateSolidBrush(palette_.accent);
+        HGDIOBJ oldFill = SelectObject(dc, fill);
+        Polygon(dc, points, 10);
+        SelectObject(dc, oldFill);
+        DeleteObject(fill);
+      } else {
+        Polyline(dc, points, 10);
+        MoveToEx(dc, points[9].x, points[9].y, nullptr);
+        LineTo(dc, points[0].x, points[0].y);
+      }
       break;
     }
     default:

@@ -6,8 +6,36 @@
 #include "win/MainWindow.h"
 #include "win/Store.h"
 #include "win/Text.h"
+#include "win/WebView2Iids.h"
 
 namespace f4w {
+
+ComPtr<ICoreWebView2CookieManager> MainWindow::CookieManager() {
+  ComPtr<ICoreWebView2CookieManager> out;
+  Tab* tab = ActiveTab();
+  if (!tab || !tab->webview) return out;
+  ComPtr<ICoreWebView2_2> webview2;
+  if (FAILED(tab->webview->QueryInterface(iid::ICoreWebView2_2,
+                                          reinterpret_cast<void**>(webview2.GetAddressOf()))) ||
+      !webview2)
+    return out;
+  webview2->get_CookieManager(out.GetAddressOf());
+  return out;
+}
+
+void MainWindow::CountCookies(ICoreWebView2CookieManager* manager, const std::wstring& uri) {
+  if (!manager) return;
+  auto* handler = MakeHandler<ICoreWebView2GetCookiesCompletedHandler>(
+      iid::ICoreWebView2GetCookiesCompletedHandler,
+      [this](HRESULT hr, ICoreWebView2CookieList* list) -> HRESULT {
+        UINT count = 0;
+        if (SUCCEEDED(hr) && list) list->get_Count(&count);
+        cookieCount_ = static_cast<int>(count);
+        return S_OK;
+      });
+  manager->GetCookies(uri.c_str(), handler);
+  handler->Release();
+}
 
 void MainWindow::StartSelftest(const std::wstring& outPath) {
   selftest_ = true;
@@ -86,6 +114,24 @@ void MainWindow::SelftestTick() {
     const std::string historyFile = ReadFileUtf8(Paths().dataRoot + L"\\history.tsv", &historyFileOk);
     check(historyFileOk && historyFile.find("selftest") != std::string::npos);
 
+    // Bookmarks: toggle on, verify file + star state, toggle off.
+    if (Tab* tab = ActiveTab()) {
+      const std::wstring savedUrl = tab->url;
+      const std::wstring savedTitle = tab->title;
+      tab->url = L"https://example.com/bookmark-test";
+      tab->title = L"Bookmark test";
+      ToggleBookmarkForActive();
+      bool bookmarkFileOk = false;
+      const std::string bookmarkFile =
+          ReadFileUtf8(Paths().dataRoot + L"\\bookmarks.tsv", &bookmarkFileOk);
+      check(ActiveIsBookmarked());
+      check(bookmarkFileOk && bookmarkFile.find("bookmark-test") != std::string::npos);
+      ToggleBookmarkForActive();
+      check(!ActiveIsBookmarked());
+      tab->url = savedUrl;
+      tab->title = savedTitle;
+    }
+
     // Lifecycle paths that no pure unit test can reach.
     int navigated = 0;
     bool sawTitle = false;
@@ -158,6 +204,42 @@ void MainWindow::SelftestTick() {
     ++checksTotal_;
     if (findTotal_ == 2 && findIndex_ == 1) ++checksPassed_;
     ShowFind(false);
+
+    // Cookie round trip through the real cookie manager: add, count, clear, count.
+    ComPtr<ICoreWebView2CookieManager> manager = CookieManager();
+    if (manager) {
+      ComPtr<ICoreWebView2Cookie> cookie;
+      if (SUCCEEDED(manager->CreateCookie(L"f4selftest", L"1", L"for4er.test", L"/",
+                                          cookie.GetAddressOf())) &&
+          cookie) {
+        manager->AddOrUpdateCookie(cookie.Get());
+      }
+      CountCookies(manager.Get(), L"https://for4er.test/");
+    }
+    selftestPhase_ = 6;
+    selftestPhaseAt_ = now;
+    return;
+  }
+
+  if (selftestPhase_ == 6) {
+    if (elapsed < 500) return;
+    ++checksTotal_;
+    if (cookieCount_ >= 1) ++checksPassed_;
+
+    ComPtr<ICoreWebView2CookieManager> manager = CookieManager();
+    if (manager) {
+      manager->DeleteAllCookies();
+      CountCookies(manager.Get(), L"https://for4er.test/");
+    }
+    selftestPhase_ = 7;
+    selftestPhaseAt_ = now;
+    return;
+  }
+
+  if (selftestPhase_ == 7) {
+    if (elapsed < 500) return;
+    ++checksTotal_;
+    if (cookieCount_ == 0) ++checksPassed_;
     FinishSelftest(true, checksPassed_ == checksTotal_ ? L"ok" : L"checks-failed");
   }
 }

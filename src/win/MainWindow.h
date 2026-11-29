@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/downloads.h"
 #include "core/game.h"
 #include "core/history.h"
 #include "core/metrics.h"
@@ -36,7 +37,7 @@ class MainWindow {
   void StartSelftest(const std::wstring& outPath);
 
  private:
-  enum Btn { kBack, kForward, kReload, kHome, kBtnCount };
+  enum Btn { kBack, kForward, kReload, kHome, kStar, kBtnCount };
 
   struct Rect {
     int x = 0, y = 0, w = 0, h = 0;
@@ -165,9 +166,22 @@ class MainWindow {
   void RecordHistory(Tab& tab);
   void ClearHistory();
 
+  // --- bookmarks
+  void LoadBookmarks();
+  void SaveBookmarks();
+  void ToggleBookmarkForActive();
+  bool ActiveIsBookmarked();
+
+  // --- privacy
+  void ClearCookies();
+  void ClearCache();
+  void PostNotice(Tab& tab, const std::wstring& text);
+
   // --- downloads
   void UpdateDownload(const std::wstring& path, COREWEBVIEW2_DOWNLOAD_STATE state,
                       int64_t received, int64_t total);
+  void LoadDownloads();
+  void SaveDownloads();
 
   // --- steam
   void ScanSteamAndAdd();
@@ -183,6 +197,8 @@ class MainWindow {
   // --- selftest
   void SelftestTick();
   void FinishSelftest(bool ok, const std::wstring& detail);
+  ComPtr<ICoreWebView2CookieManager> CookieManager();
+  void CountCookies(ICoreWebView2CookieManager* manager, const std::wstring& uri);
 
   HINSTANCE hinst_ = nullptr;
   HWND hwnd_ = nullptr;
@@ -238,8 +254,12 @@ class MainWindow {
 
   std::vector<f4::HistoryEntry> history_;
   bool historyDirty_ = false;
-  std::vector<DownloadView> downloads_;
+  std::vector<f4::HistoryEntry> bookmarks_;
+  std::vector<f4::DownloadRecord> downloads_;
   std::wstring sessionSignature_;
+  int tabScrollX_ = 0;
+  int tabContentWidth_ = 0;
+  int cookieCount_ = -1;
 
   f4::SystemSample metrics_;
   uint64_t prevCpu100ns_ = 0;

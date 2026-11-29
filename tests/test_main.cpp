@@ -4,7 +4,9 @@
 #include <string>
 #include <vector>
 
+#include "core/bookmarks.h"
 #include "core/config.h"
+#include "core/downloads.h"
 #include "core/format.h"
 #include "core/game.h"
 #include "core/history.h"
@@ -61,7 +63,7 @@ void Fail(const char* expr, const char* file, int line, const std::string& detai
     if (std::fabs(va - vb) > (eps)) Fail(#a " ~= " #b, __FILE__, __LINE__, "got " + std::to_string(va)); \
   } while (0)
 
-#define GROUP(name) g_group = name
+#define GROUP(name) g_group = name; std::printf("[%s]\n", name)
 
 #define CHECK_WSTR(a, b)                                                \
   do {                                                                  \
@@ -468,6 +470,84 @@ void TestTabParking() {
   CHECK_EQ(static_cast<int>(f4::SelectTabsToPark({}, 20000, 1000, 0, 10).size()), 0);
 }
 
+void TestBookmarks() {
+  GROUP("bookmarks");
+  std::vector<f4::HistoryEntry> marks;
+  f4::HistoryEntry entry{1000, "https://a.example", "A"};
+  CHECK(!f4::IsBookmarked(marks, entry.url));
+
+  CHECK(f4::ToggleBookmark(&marks, entry));
+  CHECK(f4::IsBookmarked(marks, "https://a.example"));
+  CHECK_EQ(static_cast<int>(marks.size()), 1);
+
+  // Second toggle removes it.
+  CHECK(!f4::ToggleBookmark(&marks, entry));
+  CHECK(!f4::IsBookmarked(marks, "https://a.example"));
+  CHECK(marks.empty());
+
+  // Re-adding and removing by URL.
+  f4::ToggleBookmark(&marks, entry);
+  f4::ToggleBookmark(&marks, {2000, "https://b.example", "B"});
+  CHECK_EQ(static_cast<int>(marks.size()), 2);
+  CHECK(f4::RemoveBookmark(&marks, "https://a.example"));
+  CHECK_EQ(static_cast<int>(marks.size()), 1);
+  CHECK(!f4::RemoveBookmark(&marks, "https://missing.example"));
+
+  // Empty URLs are ignored; toggling an existing bookmark removes it (no duplicates).
+  CHECK(!f4::ToggleBookmark(&marks, {0, "", ""}));
+  CHECK(!f4::ToggleBookmark(&marks, {3000, "https://b.example", "B again"}));
+  CHECK_EQ(static_cast<int>(marks.size()), 0);
+
+  f4::ToggleBookmark(&marks, {4000, "https://b.example", "B again"});
+  CHECK_EQ(static_cast<int>(marks.size()), 1);
+
+  // The same TSV format round-trips.
+  auto parsed = f4::ParseHistory(f4::SerializeHistory(marks));
+  CHECK_EQ(static_cast<int>(parsed.size()), 1);
+  CHECK_STR(parsed.front().url, "https://b.example");
+}
+
+void TestDownloadsStore() {
+  GROUP("downloads-store");
+  std::vector<f4::DownloadRecord> list;
+  f4::UpsertDownload(&list, {1000, "C:\\dl\\a.zip", "a.zip", "in progress", 10, 100});
+  f4::UpsertDownload(&list, {2000, "C:\\dl\\b.zip", "b.zip", "in progress", 0, 0});
+  CHECK_EQ(static_cast<int>(list.size()), 2);
+  CHECK_STR(list.front().path, "C:\\dl\\b.zip");
+
+  // Updating by path keeps position and merges progress.
+  f4::UpsertDownload(&list, {2000, "C:\\dl\\b.zip", "b.zip", "completed", 50, 50});
+  CHECK_EQ(static_cast<int>(list.size()), 2);
+  CHECK_STR(list.front().state, "completed");
+  CHECK_EQ(static_cast<long long>(list.front().received), 50);
+
+  // Round trip, including spaces and tabs in the file name.
+  list[1].name = "tab\there\\name.zip";
+  const std::string text = f4::SerializeDownloads(list);
+  auto parsed = f4::ParseDownloads(text);
+  CHECK_EQ(static_cast<int>(parsed.size()), 2);
+  CHECK_STR(parsed[0].state, "completed");
+  CHECK_STR(parsed[1].name, "tab\there\\name.zip");
+  CHECK_EQ(static_cast<long long>(parsed[1].total), 100);
+
+  // Cap.
+  std::vector<f4::DownloadRecord> capped;
+  for (int i = 0; i < 6; ++i)
+    f4::UpsertDownload(&capped, {static_cast<uint64_t>(i), "p" + std::to_string(i), "n", "done", 0, 0}, 3);
+  CHECK_EQ(static_cast<int>(capped.size()), 3);
+
+  CHECK(f4::ParseDownloads("garbage\n").empty());
+}
+
+void TestTabScroll() {
+  GROUP("tab-scroll");
+  CHECK_EQ(f4::ClampTabScroll(0, 500, 600), 0);   // fits
+  CHECK_EQ(f4::ClampTabScroll(-40, 800, 600), 0); // never negative
+  CHECK_EQ(f4::ClampTabScroll(50, 800, 600), 50);
+  CHECK_EQ(f4::ClampTabScroll(999, 800, 600), 200);  // clamp to end
+  CHECK_EQ(f4::ClampTabScroll(10, 600, 600), 0);
+}
+
 void TestFormatAndMetrics() {  GROUP("metrics");
   CHECK_STR(f4::FormatBytes(512), "512 B");
   CHECK_STR(f4::FormatBytes(2048), "2 KB");
@@ -509,6 +589,7 @@ void TestFormatAndMetrics() {  GROUP("metrics");
 }  // namespace
 
 int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::printf("For4er %s core tests\n", FOR4ER_VERSION);
   TestUrl();
   TestGameMatching();
@@ -519,6 +600,9 @@ int main() {
   TestApplySetting();
   TestPaths();
   TestHistory();
+  TestBookmarks();
+  TestDownloadsStore();
+  TestTabScroll();
   TestSteamParsing();
   TestTabParking();
   TestFormatAndMetrics();

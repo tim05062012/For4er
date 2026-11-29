@@ -28,4 +28,11 @@ std::vector<uint64_t> SelectTabsToPark(const std::vector<TabActivity>& tabs, uin
   return out;
 }
 
+int ClampTabScroll(int desired, int contentWidth, int viewWidth) {
+  if (contentWidth <= viewWidth) return 0;
+  if (desired < 0) return 0;
+  const int maxScroll = contentWidth - viewWidth;
+  return desired > maxScroll ? maxScroll : desired;
+}
+
 }  // namespace f4

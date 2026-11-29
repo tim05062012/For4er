@@ -1,6 +1,6 @@
 # AGENTS.md
 
-For4er — a browser for gamers. v1.0.3, Windows x64. Native Win32 shell + WebView2
+For4er — a browser for gamers. v1.0.4, Windows x64. Native Win32 shell + WebView2
 (Chromium) rendering. Not CEF: see `docs/DECISIONS.md` (no MSVC on the build host, and the
 WebView2 runtime is already present, so the binary stays ~0.4 MB).
 
@@ -31,8 +31,9 @@ powershell -ExecutionPolicy Bypass -File scripts\make-icon.ps1     # regenerate 
 ```
 
 `--selftest` launches Chromium, opens tabs, verifies navigation, tab lifecycle, game-mode
-enter/exit, the settings round-trip, find-in-page against a fixture page, and history
-storage. 18 checks; it writes JSON and exits 0 only if all pass. `ctest` runs it as
+enter/exit, the settings round-trip, find-in-page against a fixture page, history and
+bookmark storage, and a cookie add/clear round trip through the real cookie manager.
+23 checks; it writes JSON and exits 0 only if all pass. `ctest` runs it as
 `browser_selftest`. It uses its own storage under `%TEMP%\For4er-selftest`, so it can
 mutate settings safely.
 
@@ -82,9 +83,10 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   shell with `chrome.webview.postMessage("f4:...")`:
   `f4:search:`, `f4:goto:`, `f4:stats`, `f4:openconfig`, `f4:reload`,
   `f4:set:<key>=<value>`, `f4:find:<count>:<index>`, `f4:clearhistory`, `f4:steamscan`,
-  `f4:showpath:<path>`, `f4:openpath:<path>`. The host replies with `PostWebMessageAsJson`
-  (`f4stats`, `f4saved` with an optional `steamAdded`). Scripts run in these pages, so
-  `ExecuteScript` in the selftest is the way to drive the UI headlessly.
+  `f4:showpath:<path>`, `f4:openpath:<path>`, `f4:bookmark:del:<url>`, `f4:clearcookies`,
+  `f4:clearcache`. The host replies with `PostWebMessageAsJson` (`f4stats`, `f4saved` with
+  an optional `steamAdded`, `f4notice` for one-off confirmations). Scripts run in these
+  pages, so `ExecuteScript` in the selftest is the way to drive the UI headlessly.
 - One shared environment, one `CoreWebView2Controller` per tab, creation serialised through
   `createQueue_`. Never create controllers concurrently.
 
@@ -108,8 +110,14 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   plain escaped TSV (`f4::SerializeHistory`), capped at 5000 entries.
 - Session snapshots are written when the tab set changes (signature compare), not only on
   close, so a crash loses at most one change.
-- Downloads are tracked in memory from `DownloadStarting` + `StateChanged`; the WebView2
-  download UI is left enabled. The list resets with the process.
+- Downloads are tracked in memory from `DownloadStarting` + `StateChanged` and persisted to
+  `downloads.tsv`; the WebView2 download UI is left enabled.
+- Bookmarks live in `bookmarks.tsv` (same record shape as history, toggled by URL) and are
+  surfaced by the toolbar star (`Ctrl+D`). The star redraws from the active tab's URL.
+- Cookies go through `ICoreWebView2_2::get_CookieManager` → `DeleteAllCookies`. Cache
+  clearing uses `Network.clearBrowserCache` over CDP. Both are wired to Settings → Privacy.
+- The tab strip shrinks to a minimum width, then scrolls horizontally; `tabScrollX_` is
+  clamped with `f4::ClampTabScroll` and wheel input over the strip adjusts it.
 - Steam scanning reads `HKCU\Software\Valve\Steam\SteamPath`, `libraryfolders.vdf` and
   `appmanifest_*.acf`, then ranks executables with `f4::PickGameExecutable`. It only adds
   rules; it never edits existing ones.
@@ -155,11 +163,12 @@ repository contains source only; binaries belong in release assets.
 
 ## Layout
 
-- `src/core/` — url, config (+ `ApplySetting`), theme, search, paths, history, steam
-  manifests, tab parking, game matching + game-mode state machine, format, metrics
+- `src/core/` — url, config (+ `ApplySetting`), theme, search, paths, history, bookmarks,
+  downloads store, steam manifests, tab parking/scroll, game matching + game-mode state
+  machine, format, metrics
 - `src/win/` — `main.cpp` entry, `MainWindow*.cpp` (chrome/tabs/web/game/settings/find/
-  history), `WebHost` (loader + env options), `SteamScan`, `ProcStats`, `Power`, `Store`,
-  `InternalPages`, `Trace`, `Selftest`
+  history/bookmarks), `WebHost` (loader + env options), `SteamScan`, `ProcStats`, `Power`,
+  `Store`, `InternalPages`, `Trace`, `Selftest`
 - `src/setup/` — installer/uninstaller
 - `tests/` — dependency-free core tests
 - `scripts/` — build, bench, icon, SDK fetch, IID generator, install/portable tests

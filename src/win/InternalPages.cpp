@@ -96,7 +96,8 @@ std::wstring ThemeStyle(const f4::Config& cfg) {
 }
 
 std::wstring Nav() {
-  return L"<p class=\"muted\"><a href=\"#\" data-url=\"for4er://history\">History</a> &middot; "
+  return L"<p class=\"muted\"><a href=\"#\" data-url=\"for4er://bookmarks\">Bookmarks</a> &middot; "
+         L"<a href=\"#\" data-url=\"for4er://history\">History</a> &middot; "
          L"<a href=\"#\" data-url=\"for4er://downloads\">Downloads</a> &middot; "
          L"<a href=\"#\" data-url=\"for4er://settings\">Settings</a> &middot; "
          L"<a href=\"#\" data-url=\"for4er://stats\">Usage</a></p>";
@@ -157,8 +158,37 @@ if (clear) clear.addEventListener('click', () => post('f4:clearhistory'));
   return Page(L"History", body, script);
 }
 
-std::wstring FormatDownloadSize(const DownloadView& d) {
-  std::wstring size = Utf8ToWide(f4::FormatBytes(d.received));
+std::wstring Bookmarks(const f4::Config& cfg, const std::vector<f4::HistoryEntry>& entries) {
+  std::wstring body = ThemeStyle(cfg) + L"<h1>Bookmarks</h1>";
+  if (entries.empty()) {
+    body += L"<div class=\"card\"><div class=\"empty\">No bookmarks yet. Press Ctrl+D on a page.</div></div>";
+  } else {
+    body += L"<div class=\"card\">";
+    for (const f4::HistoryEntry& e : entries) {
+      const std::wstring url = Utf8ToWide(e.url);
+      const std::wstring title = e.title.empty() ? url : Utf8ToWide(e.title);
+      body += L"<div class=\"hit\">";
+      body += L"<button data-act=\"unbookmark\" data-target=\"" + EscapeHtml(url) +
+              L"\" style=\"float:right;padding:4px 10px;font-size:12px\">Remove</button>";
+      body += L"<a href=\"#\" data-url=\"" + EscapeHtml(url) + L"\">" + EscapeHtml(title) +
+              L"</a><span class=\"hit-url\">" + EscapeHtml(url) + L"</span></div>";
+    }
+    body += L"</div>";
+  }
+  body += Nav();
+
+  std::wstring script = std::wstring(kNavScript) + LR"JS(
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act="unbookmark"]');
+  if (!b) return;
+  e.preventDefault();
+  post('f4:bookmark:del:' + b.dataset.target);
+});
+)JS";
+  return Page(L"Bookmarks", body, script);
+}
+
+std::wstring FormatDownloadSize(const DownloadView& d) {  std::wstring size = Utf8ToWide(f4::FormatBytes(d.received));
   if (d.total > 0) size += L" / " + Utf8ToWide(f4::FormatBytes(d.total));
   return size;
 }
@@ -261,8 +291,18 @@ std::wstring Settings(const f4::Config& cfg, const PageContext& ctx) {
   }
   body += L"</div><p><button id=\"steam\">Scan Steam library</button></p>";
 
-  body += L"<h2>Storage</h2><div class=\"card\">";
-  body += L"<div class=\"row\"><span class=\"k\">Mode</span><span class=\"v\">" +
+  body += L"<h2>Privacy</h2><div class=\"card\">";
+  body += L"<div class=\"row\"><span class=\"k\">Cookies and site data</span>"
+          L"<button id=\"clearcookies\">Clear cookies</button></div>";
+  body += L"<div class=\"row\"><span class=\"k\">Cache</span>"
+          L"<button id=\"clearcache\">Clear cache</button></div>";
+  body += L"<div class=\"row\"><span class=\"k\">Browsing history</span>"
+          L"<button id=\"clearhistory\">Clear history</button></div>";
+  body += L"</div>";
+  body += L"<div class=\"muted\">Cookies live in the profile under the data folder. "
+          L"Clearing them signs you out of sites.</div>";
+
+  body += L"<h2>Storage</h2><div class=\"card\">";  body += L"<div class=\"row\"><span class=\"k\">Mode</span><span class=\"v\">" +
           std::wstring(ctx.portable ? L"Portable" : L"Installed") + L"</span></div>";
   body += L"<div class=\"row\"><span class=\"k\">Data folder</span>"
           L"<span class=\"v\" style=\"word-break:break-all\">" +
@@ -294,9 +334,16 @@ document.getElementById('steam').addEventListener('click', () => {
   report(true, 'Scanning Steam library...');
   post('f4:steamscan');
 });
+for (const [id, message] of [['clearcookies', 'f4:clearcookies'], ['clearcache', 'f4:clearcache'],
+                             ['clearhistory', 'f4:clearhistory']]) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('click', () => post(message));
+}
 chrome.webview.addEventListener('message', e => {
   const d = e.data;
-  if (!d || !d.f4saved) return;
+  if (!d) return;
+  if (d.f4notice) { report(true, d.f4notice); return; }
+  if (!d.f4saved) return;
   if (d.error) { report(false, d.error); return; }
   if (d.engineUrl) document.getElementById('engineUrl').textContent = d.engineUrl;
   if (typeof d.steamAdded === 'number' && d.steamAdded >= 0) {
@@ -372,6 +419,10 @@ std::wstring BuildInternalPage(const std::string& page, const PageContext& ctx) 
   if (page == "history") {
     static const std::vector<f4::HistoryEntry> kEmpty;
     return History(cfg, ctx.history ? *ctx.history : kEmpty);
+  }
+  if (page == "bookmarks") {
+    static const std::vector<f4::HistoryEntry> kEmpty;
+    return Bookmarks(cfg, ctx.bookmarks ? *ctx.bookmarks : kEmpty);
   }
   if (page == "downloads") {
     static const std::vector<DownloadView> kEmpty;

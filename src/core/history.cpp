@@ -1,43 +1,10 @@
 #include "core/history.h"
 
+#include "core/tsv.h"
 #include "core/url.h"
 
 namespace f4 {
 namespace {
-
-std::string EscapeField(std::string_view value) {
-  std::string out;
-  out.reserve(value.size());
-  for (char c : value) {
-    switch (c) {
-      case '\\': out += "\\\\"; break;
-      case '\t': out += "\\t"; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      default: out.push_back(c);
-    }
-  }
-  return out;
-}
-
-std::string UnescapeField(std::string_view value) {
-  std::string out;
-  out.reserve(value.size());
-  for (size_t i = 0; i < value.size(); ++i) {
-    if (value[i] != '\\' || i + 1 >= value.size()) {
-      out.push_back(value[i]);
-      continue;
-    }
-    switch (value[++i]) {
-      case 't': out.push_back('\t'); break;
-      case 'n': out.push_back('\n'); break;
-      case 'r': out.push_back('\r'); break;
-      case '\\': out.push_back('\\'); break;
-      default: out.push_back(value[i]); break;
-    }
-  }
-  return out;
-}
 
 bool ContainsCI(std::string_view haystack, std::string_view needle) {
   if (needle.empty()) return true;
@@ -51,9 +18,9 @@ std::string SerializeHistory(const std::vector<HistoryEntry>& entries) {
   for (const HistoryEntry& e : entries) {
     out += std::to_string(e.timeMs);
     out.push_back('\t');
-    out += EscapeField(e.url);
+    out += EscapeTsvField(e.url);
     out.push_back('\t');
-    out += EscapeField(e.title);
+    out += EscapeTsvField(e.title);
     out.push_back('\n');
   }
   return out;
@@ -82,8 +49,8 @@ std::vector<HistoryEntry> ParseHistory(std::string_view text) {
     } catch (...) {
       continue;
     }
-    e.url = UnescapeField(line.substr(tab1 + 1, tab2 - tab1 - 1));
-    e.title = UnescapeField(line.substr(tab2 + 1));
+    e.url = UnescapeTsvField(line.substr(tab1 + 1, tab2 - tab1 - 1));
+    e.title = UnescapeTsvField(line.substr(tab2 + 1));
     if (!e.url.empty()) out.push_back(std::move(e));
   }
   return out;

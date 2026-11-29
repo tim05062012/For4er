@@ -1,30 +1,25 @@
-## 0008 — Daily-driver features: find, history, downloads, Steam scan, auto-park
+## 0009 — Bookmarks, persisted downloads, cookie controls, tab scrolling
 
 **Status:** accepted (2026-11-29)
 
-**Find in page** has no WebView2 API, so it is implemented as an injected script that wraps
-matches in `<mark>` elements and reports counts over the existing message channel. The
-script is idempotent and re-injected on every query, which keeps it working after
-navigation without tracking document lifecycles.
+Bookmarks reuse the history record (time + url + title) and its escaped-TSV format instead
+of introducing a second storage layer. Toggle-by-URL is the whole API; the toolbar star
+and `Ctrl+D` are two views of it. Duplicates are impossible by construction.
 
-**History** is escaped TSV (`time\turl\ttitle`), not a database. It is human-inspectable,
-survives corruption line-by-line, and the cap (5000) makes a full rewrite cheap. Entries
-are recorded on navigation completion, not on start, so failed loads do not pollute it.
+Downloads moved from a session-only vector to `downloads.tsv` with an upsert-by-path
+store. The WebView2 download UI stays enabled — owning the stream would mean reimplementing
+resume and error handling for no user benefit.
 
-**Downloads** are tracked from `DownloadStarting` plus `StateChanged`. The WebView2 download
-UI stays enabled: replacing it would mean owning stream handling, and a broken download
-path is worse than a duplicated list. The list is session-scoped by design.
+Cookie clearing uses `ICoreWebView2CookieManager::DeleteAllCookies` (deterministic, testable
+through `CreateCookie`/`GetCookies`). Cache clearing goes through the DevTools protocol
+(`Network.clearBrowserCache`) because the profile API would drag in more versioned
+interfaces for one button. Per-site cookie rules are deliberately not exposed yet: WebView2
+has no first-class policy surface for them, and a half-working privacy toggle is worse than
+none.
 
-**Steam scan** reads `libraryfolders.vdf` and `appmanifest_*.acf`, then ranks candidate
-executables by name tokens, initials (`cs2` for Counter-Strike 2), root placement, and a
-deny-list of installers/anti-cheat helpers. It only suggests additions; it never rewrites
-existing rules, because a wrong `exe` pattern silently disables game mode for that game.
+Tab overflow is a clamped scroll offset rather than an overflow menu. It needs no new hit
+regions, keeps every tab one click away, and `f4::ClampTabScroll` is unit tested.
 
-**Idle tab parking** uses `MemoryUsageTargetLevel::Low` after `discard_after` minutes. It is
-a hint, not a kill: WebView2 decides whether to reclaim. `RefreshTabVisibility` only wakes
-the active tab, otherwise the sweep would be undone on every click; game-mode exit unparks
-everything explicitly.
-
-**CI**: GitHub Actions downloads a pinned LLVM-MinGW release, runs all four suites, uploads
-artifacts, and publishes releases from tags. The workflow is the release path; local
-`package.ps1` exists so the same artifacts can be produced offline.
+Rejected: a bookmarks bar (visual noise on a minimalist chrome), a downloads manager with
+cancel/pause (WebView2 already offers it in its own UI), and cookie *inspection* (the API
+only enumerates per-URI, so a global "cookies" list would lie).

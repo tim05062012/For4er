@@ -19,6 +19,9 @@ extern const GUID ICoreWebView2WebMessageReceivedEventHandler;
 extern const GUID ICoreWebView2AcceleratorKeyPressedEventHandler;
 extern const GUID ICoreWebView2NotificationReceivedEventHandler;
 extern const GUID ICoreWebView2StateChangedEventHandler;
+extern const GUID ICoreWebView2_2;
+extern const GUID ICoreWebView2GetCookiesCompletedHandler;
+extern const GUID ICoreWebView2CallDevToolsProtocolMethodCompletedHandler;
 
 extern const GUID ICoreWebView2_4;
 extern const GUID ICoreWebView2_8;

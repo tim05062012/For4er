@@ -24,6 +24,7 @@ struct PageContext {
   std::wstring dataRoot;
   bool portable = false;
   const std::vector<f4::HistoryEntry>* history = nullptr;
+  const std::vector<f4::HistoryEntry>* bookmarks = nullptr;
   const std::vector<DownloadView>* downloads = nullptr;
 };
 

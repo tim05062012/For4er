@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "core/bookmarks.h"
+#include "core/downloads.h"
 #include "core/search.h"
 #include "core/url.h"
 #include "version.h"
@@ -410,15 +412,18 @@ void MainWindow::WireTab(uint64_t id) {
                  std::wstring file = path ? path : L"";
                  if (path) CoTaskMemFree(path);
 
-                 DownloadView view;
-                 view.path = file;
+                 f4::DownloadRecord record;
+                 record.timeMs = NowUnixMs();
+                 record.path = WideToUtf8(file);
                  const size_t slash = file.find_last_of(L"\\/");
-                 view.name = slash == std::wstring::npos ? file : file.substr(slash + 1);
-                 view.state = L"in progress";
-                 downloads_.insert(downloads_.begin(), view);
+                 record.name = WideToUtf8(slash == std::wstring::npos ? file : file.substr(slash + 1));
+                 record.state = "in progress";
+                 f4::UpsertDownload(&downloads_, record);
+                 SaveDownloads();
 
                  const bool quiet = gameActive_ && cfg_.dndInGameMode;
-                 if (!quiet && !file.empty()) SetToast(L"Downloading " + view.name);
+                 if (!quiet && !file.empty())
+                   SetToast(L"Downloading " + Utf8ToWide(record.name));
 
                  ComPtr<ICoreWebView2DownloadOperation> operation;
                  if (SUCCEEDED(args->get_DownloadOperation(operation.GetAddressOf())) && operation) {
@@ -455,17 +460,29 @@ void MainWindow::WireTab(uint64_t id) {
 
 void MainWindow::UpdateDownload(const std::wstring& path, COREWEBVIEW2_DOWNLOAD_STATE state,
                                 int64_t received, int64_t total) {
-  for (DownloadView& view : downloads_) {
-    if (lstrcmpiW(view.path.c_str(), path.c_str()) != 0) continue;
+  const std::wstring target = path;
+  for (f4::DownloadRecord& record : downloads_) {
+    if (lstrcmpiW(Utf8ToWide(record.path).c_str(), target.c_str()) != 0) continue;
     switch (state) {
-      case COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED: view.state = L"completed"; break;
-      case COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED: view.state = L"interrupted"; break;
-      default: view.state = L"in progress"; break;
+      case COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED: record.state = "completed"; break;
+      case COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED: record.state = "interrupted"; break;
+      default: record.state = "in progress"; break;
     }
-    if (received > 0) view.received = static_cast<uint64_t>(received);
-    if (total > 0) view.total = static_cast<uint64_t>(total);
+    if (received > 0) record.received = static_cast<uint64_t>(received);
+    if (total > 0) record.total = static_cast<uint64_t>(total);
+    SaveDownloads();
     return;
   }
+}
+
+void MainWindow::LoadDownloads() {
+  bool ok = false;
+  const std::string text = ReadFileUtf8(Paths().dataRoot + L"\\downloads.tsv", &ok);
+  if (ok) downloads_ = f4::ParseDownloads(text);
+}
+
+void MainWindow::SaveDownloads() {
+  WriteFileUtf8(Paths().dataRoot + L"\\downloads.tsv", f4::SerializeDownloads(downloads_));
 }
 
 void MainWindow::Navigate(Tab& tab, const std::wstring& url) {
@@ -481,7 +498,14 @@ void MainWindow::Navigate(Tab& tab, const std::wstring& url) {
     ctx.dataRoot = Paths().dataRoot;
     ctx.portable = Paths().portable;
     ctx.history = &history_;
-    ctx.downloads = &downloads_;
+    ctx.bookmarks = &bookmarks_;
+    std::vector<DownloadView> downloadViews;
+    downloadViews.reserve(downloads_.size());
+    for (const f4::DownloadRecord& record : downloads_) {
+      downloadViews.push_back({Utf8ToWide(record.name), Utf8ToWide(record.path),
+                               Utf8ToWide(record.state), record.received, record.total});
+    }
+    ctx.downloads = &downloadViews;
     std::wstring html = BuildInternalPage(f4::InternalPage(utf8), ctx);
     tab.webview->NavigateToString(html.c_str());
   } else {
@@ -630,6 +654,24 @@ void MainWindow::OnInternalMessage(uint64_t tabId, const std::wstring& msg) {
   }
   if (msg == L"f4:clearhistory") {
     ClearHistory();
+    if (Tab* tab = FindTab(tabId)) PostNotice(*tab, L"History cleared.");
+    return;
+  }
+  if (msg.rfind(L"f4:bookmark:del:", 0) == 0) {
+    f4::RemoveBookmark(&bookmarks_, WideToUtf8(msg.substr(16)));
+    SaveBookmarks();
+    if (Tab* tab = FindTab(tabId)) {
+      if (f4::InternalPage(WideToUtf8(tab->url)) == "bookmarks") Navigate(*tab, tab->url);
+    }
+    InvalidateChrome();
+    return;
+  }
+  if (msg == L"f4:clearcookies") {
+    ClearCookies();
+    return;
+  }
+  if (msg == L"f4:clearcache") {
+    ClearCache();
     return;
   }
   if (msg.rfind(L"f4:showpath:", 0) == 0) {
@@ -770,6 +812,7 @@ void MainWindow::HandleAccelerator(int vk, bool ctrl, bool shift, bool alt, bool
   else if (ctrl && !shift && !alt && vk == 'W') CloseTab(activeId_);
   else if (ctrl && !shift && !alt && vk == 'L') FocusAddress();
   else if (ctrl && !shift && !alt && vk == 'F') ShowFind(true);
+  else if (ctrl && !shift && !alt && vk == 'D') ToggleBookmarkForActive();
   else if (ctrl && !shift && !alt && vk == 'R') Reload();
   else if (!ctrl && !shift && !alt && vk == VK_F5) Reload();
   else if (ctrl && vk == VK_TAB) CycleTab(shift ? -1 : 1);
