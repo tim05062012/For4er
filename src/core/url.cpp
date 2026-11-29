@@ -207,6 +207,25 @@ std::string InternalPage(std::string_view url) {
   return ToLowerAscii(page);
 }
 
+std::string HostOf(std::string_view url) {
+  std::string_view s = url;
+  const size_t scheme = s.find("://");
+  if (scheme != std::string_view::npos) s.remove_prefix(scheme + 3);
+  const size_t end = s.find_first_of("/?#");
+  std::string_view host = s.substr(0, end == std::string_view::npos ? s.size() : end);
+  const size_t at = host.rfind('@');
+  if (at != std::string_view::npos) host.remove_prefix(at + 1);
+  if (!host.empty() && host.front() == '[') {
+    const size_t close = host.find(']');
+    if (close != std::string_view::npos) host = host.substr(0, close + 1);
+  } else {
+    const size_t colon = host.rfind(':');
+    if (colon != std::string_view::npos) host = host.substr(0, colon);
+  }
+  if (host.rfind("www.", 0) == 0 && host.size() > 4) host.remove_prefix(4);
+  return ToLowerAscii(host);
+}
+
 AddressTarget ResolveAddress(std::string_view raw, std::string_view searchTemplate) {
   std::string input = Trim(raw);
   if (input.empty()) return {AddressKind::Internal, "for4er://newtab"};

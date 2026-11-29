@@ -29,6 +29,9 @@ bool IsInternalUrl(std::string_view url);
 // "for4er://stats?x=1" -> "stats". Empty when not internal.
 std::string InternalPage(std::string_view url);
 
+// Lower-case host without scheme, userinfo, port or "www." prefix.
+std::string HostOf(std::string_view url);
+
 AddressTarget ResolveAddress(std::string_view input, std::string_view searchTemplate);
 
 }  // namespace f4

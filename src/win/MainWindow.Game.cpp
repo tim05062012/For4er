@@ -52,7 +52,6 @@ void MainWindow::EnterGameMode(const f4::GameRule& rule) {
   }
 
   RefreshTabVisibility();
-  SampleMetrics();
 
   const std::wstring label = Utf8ToWide(rule.label.empty() ? rule.exePattern : rule.label);
   if (cfg_.dndInGameMode) {

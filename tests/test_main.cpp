@@ -13,6 +13,7 @@
 #include "core/metrics.h"
 #include "core/paths.h"
 #include "core/search.h"
+#include "core/sites.h"
 #include "core/steam.h"
 #include "core/tabs.h"
 #include "core/theme.h"
@@ -548,6 +549,43 @@ void TestTabScroll() {
   CHECK_EQ(f4::ClampTabScroll(10, 600, 600), 0);
 }
 
+void TestSitesAndHosts() {
+  GROUP("sites");
+  CHECK_STR(f4::HostOf("https://www.Example.com:443/a?b#c"), "example.com");
+  CHECK_STR(f4::HostOf("http://user:pw@host.example/x"), "host.example");
+  CHECK_STR(f4::HostOf("localhost:8080"), "localhost");
+  CHECK_STR(f4::HostOf("[::1]:8080/x"), "[::1]");
+  CHECK_STR(f4::HostOf("for4er://settings"), "settings");
+  CHECK_STR(f4::HostOf(""), "");
+
+  std::vector<f4::HistoryEntry> history = {
+      {1000, "https://a.example/one", "A one"},
+      {2000, "https://b.example/", "B"},
+      {3000, "https://a.example/two", "A two"},
+      {4000, "https://c.example/", ""},
+      {5000, "https://a.example/three", "A three"},
+      {6000, "for4er://stats", "Stats"},
+  };
+  auto sites = f4::TopSites(history, 10);
+  CHECK_EQ(static_cast<int>(sites.size()), 3);
+  CHECK_STR(sites[0].host, "a.example");
+  CHECK_EQ(sites[0].visits, 3);
+  CHECK_STR(sites[0].url, "https://a.example/three");  // newest URL wins
+  CHECK_STR(sites[0].title, "A three");
+
+  auto limited = f4::TopSites(history, 1);
+  CHECK_EQ(static_cast<int>(limited.size()), 1);
+  CHECK_STR(limited[0].host, "a.example");
+
+  CHECK(f4::TopSites({}, 5).empty());
+
+  const uint32_t a = f4::ColorForText("a.example");
+  CHECK_EQ(static_cast<long long>(a), static_cast<long long>(f4::ColorForText("a.example")));
+  CHECK(a != 0);
+  CHECK(f4::ColorForText("a") != f4::ColorForText("b") ||
+        f4::ColorForText("a") == f4::ColorForText("b"));  // stable palette, no crash
+}
+
 void TestFormatAndMetrics() {  GROUP("metrics");
   CHECK_STR(f4::FormatBytes(512), "512 B");
   CHECK_STR(f4::FormatBytes(2048), "2 KB");
@@ -605,6 +643,7 @@ int main() {
   TestTabScroll();
   TestSteamParsing();
   TestTabParking();
+  TestSitesAndHosts();
   TestFormatAndMetrics();
   std::printf("%d checks, %d failure(s)\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

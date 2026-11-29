@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "core/bookmarks.h"
 #include "core/downloads.h"
@@ -478,7 +479,11 @@ void MainWindow::UpdateDownload(const std::wstring& path, COREWEBVIEW2_DOWNLOAD_
 void MainWindow::LoadDownloads() {
   bool ok = false;
   const std::string text = ReadFileUtf8(Paths().dataRoot + L"\\downloads.tsv", &ok);
-  if (ok) downloads_ = f4::ParseDownloads(text);
+  if (!ok) return;
+  downloads_ = f4::ParseDownloads(text);
+  // Nothing is actually downloading at startup: stale "in progress" records are dead.
+  for (f4::DownloadRecord& record : downloads_)
+    if (record.state == "in progress") record.state = "interrupted";
 }
 
 void MainWindow::SaveDownloads() {
@@ -787,7 +792,78 @@ void MainWindow::CycleTab(int delta) {
   SelectTab(static_cast<size_t>(index));
 }
 
-void MainWindow::OpenSettings() { AddTab(L"for4er://settings", true); }
+void MainWindow::OpenInternalPage(const wchar_t* page) {
+  if (!page) return;
+  const std::wstring url = page;
+  if (Tab* tab = ActiveTab()) {
+    if (f4::InternalPage(WideToUtf8(tab->url)) == f4::InternalPage(WideToUtf8(url))) return;
+  }
+  AddTab(url, true);
+}
+
+int MainWindow::ActiveDownloads() const {
+  int count = 0;
+  for (const f4::DownloadRecord& record : downloads_)
+    if (record.state == "in progress") ++count;
+  return count;
+}
+
+void MainWindow::CopyToClipboard(const std::wstring& text) {
+  if (!OpenClipboard(hwnd_)) return;
+  EmptyClipboard();
+  const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+  if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+    if (void* target = GlobalLock(memory)) {
+      memcpy(target, text.c_str(), bytes);
+      GlobalUnlock(memory);
+      SetClipboardData(CF_UNICODETEXT, memory);
+    }
+  }
+  CloseClipboard();
+}
+
+void MainWindow::ShowMainMenu() {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, kCmdHistory, L"History");
+  AppendMenuW(menu, MF_STRING, kCmdBookmarks, L"Bookmarks");
+  AppendMenuW(menu, MF_STRING, kCmdDownloads, L"Downloads");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings");
+  AppendMenuW(menu, MF_STRING, kCmdAbout, L"About For4er");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING | (gameActive_ ? MF_CHECKED : 0), kCmdGameMode, L"Game mode");
+  AppendMenuW(menu, MF_STRING, kCmdZoomReset, L"Reset zoom");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kCmdExit, L"Exit");
+
+  POINT point{};
+  GetCursorPos(&point);
+  SetForegroundWindow(hwnd_);
+  TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, 0, hwnd_, nullptr);
+  DestroyMenu(menu);
+  PostMessageW(hwnd_, WM_NULL, 0, 0);
+}
+
+void MainWindow::ShowTabMenu() {
+  if (!FindTab(contextTabId_)) return;
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, kCmdTabDuplicate, L"Duplicate tab");
+  AppendMenuW(menu, MF_STRING, kCmdTabCopyUrl, L"Copy address");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kCmdTabClose, L"Close tab");
+  AppendMenuW(menu, MF_STRING, kCmdTabCloseOthers, L"Close other tabs");
+
+  POINT point{};
+  GetCursorPos(&point);
+  SetForegroundWindow(hwnd_);
+  TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, 0, hwnd_, nullptr);
+  DestroyMenu(menu);
+  PostMessageW(hwnd_, WM_NULL, 0, 0);
+}
+
+void MainWindow::OpenSettings() { OpenInternalPage(L"for4er://settings"); }
 
 void MainWindow::AdjustZoom(double factor) {
   Tab* tab = ActiveTab();

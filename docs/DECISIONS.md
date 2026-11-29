@@ -1,25 +1,24 @@
-## 0009 — Bookmarks, persisted downloads, cookie controls, tab scrolling
+## 0010 — Interface pass: visible buttons, letter tiles, top sites
 
 **Status:** accepted (2026-11-29)
 
-Bookmarks reuse the history record (time + url + title) and its escaped-TSV format instead
-of introducing a second storage layer. Toggle-by-URL is the whole API; the toolbar star
-and `Ctrl+D` are two views of it. Duplicates are impossible by construction.
+The user asked for more UI without losing the minimalist stance. The split:
 
-Downloads moved from a session-only vector to `downloads.tsv` with an upsert-by-path
-store. The WebView2 download UI stays enabled — owning the stream would mean reimplementing
-resume and error handling for no user benefit.
+- **Buttons for destinations, menu for the rest.** Downloads, history and bookmarks are
+  one-click buttons because they are frequent; settings/about/game-mode/zoom/exit live in
+  a `⋯` menu so the toolbar stays one row.
+- **Letter tiles instead of favicons.** Real favicons require decoding arbitrary ICO/PNG
+  (and SVG, which WIC cannot read), plus per-tab caching and async plumbing. Coloured
+  initials from the host are deterministic, testable (`f4::ColorForText`), and match the
+  flat chrome. Favicons remain a possible opt-in later; they are not on the critical path.
+- **Top sites on the new tab** are computed from local history (`f4::TopSites`), not
+  fetched from a service. With no history the page shows the four internal destinations.
+- **Native menus.** A custom-painted menu would need hover tracking, keyboard navigation
+  and theming; the system menu already does all of that. It may look light on a dark
+  chrome, which is an acceptable trade for correctness.
+- **Loading state** is a recoloured toolbar border, not an animation, per the product
+  rules.
 
-Cookie clearing uses `ICoreWebView2CookieManager::DeleteAllCookies` (deterministic, testable
-through `CreateCookie`/`GetCookies`). Cache clearing goes through the DevTools protocol
-(`Network.clearBrowserCache`) because the profile API would drag in more versioned
-interfaces for one button. Per-site cookie rules are deliberately not exposed yet: WebView2
-has no first-class policy surface for them, and a half-working privacy toggle is worse than
-none.
-
-Tab overflow is a clamped scroll offset rather than an overflow menu. It needs no new hit
-regions, keeps every tab one click away, and `f4::ClampTabScroll` is unit tested.
-
-Rejected: a bookmarks bar (visual noise on a minimalist chrome), a downloads manager with
-cancel/pause (WebView2 already offers it in its own UI), and cookie *inspection* (the API
-only enumerates per-URI, so a global "cookies" list would lie).
+Rejected: a bookmarks bar (noise), a downloads shelf with progress bars (the page and the
+toolbar dot are enough), and per-tab favicon downloads (network per tab, against the
+"no calls we do not need" rule).

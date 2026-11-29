@@ -2,9 +2,14 @@
 
 #include <string>
 
+#include <cctype>
+#include <cwctype>
+
 #include "core/format.h"
 #include "core/search.h"
+#include "core/sites.h"
 #include "core/theme.h"
+#include "core/url.h"
 #include "win/Text.h"
 
 namespace f4w {
@@ -59,6 +64,19 @@ button:hover{border-color:var(--accent);color:#fff}
 .muted{color:var(--dim);font-size:13px;margin-top:14px}
 .status{min-height:20px;margin-top:12px;font-size:13px}
 .empty{color:var(--dim);font-size:14px;padding:18px 0;text-align:center}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:20px}
+.tile{
+  display:flex;flex-direction:column;gap:7px;min-width:0;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:14px;text-decoration:none;color:var(--text)
+}
+.tile:hover{border-color:var(--accent)}
+.tile-icon{
+  width:32px;height:32px;border-radius:9px;display:flex;align-items:center;
+  justify-content:center;font-weight:600;color:#fff;font-size:15px
+}
+.tile-host{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile-title{font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 )CSS";
 
 std::wstring EscapeHtml(const std::wstring& in) {
@@ -113,22 +131,66 @@ document.addEventListener('click', e => {
 });
 )JS";
 
-std::wstring NewTab(const f4::Config& cfg) {
+std::wstring NewTab(const f4::Config& cfg, const std::vector<f4::HistoryEntry>& history) {
   std::wstring body = ThemeStyle(cfg) + LR"HTML(
 <h1>For4er</h1>
 <input id="q" placeholder="Search or enter address" autofocus
        autocomplete="off" spellcheck="false">
-<div class="muted">
-  Ctrl+T new tab &middot; Ctrl+L address bar &middot; Ctrl+F find &middot; Ctrl+Shift+G game mode
-</div>
+<div class="tiles">
 )HTML";
+
+  const auto sites = f4::TopSites(history, 8);
+  if (sites.empty()) {
+    struct StaticTile {
+      const wchar_t* label;
+      const wchar_t* url;
+      const wchar_t* letter;
+    };
+    const StaticTile tiles[] = {
+        {L"History", L"for4er://history", L"H"},
+        {L"Bookmarks", L"for4er://bookmarks", L"B"},
+        {L"Downloads", L"for4er://downloads", L"D"},
+        {L"Settings", L"for4er://settings", L"S"},
+    };
+    for (const StaticTile& tile : tiles) {
+      const uint32_t color = f4::ColorForText(WideToUtf8(tile.label));
+      body += L"<a class=\"tile\" href=\"#\" data-url=\"" + std::wstring(tile.url) + L"\">" +
+              L"<span class=\"tile-icon\" style=\"background:#" +
+              Utf8ToWide(f4::ToHexColor(color)) + L"\">" + tile.letter + L"</span>" +
+              L"<span class=\"tile-host\">" + tile.label + L"</span>" +
+              L"<span class=\"tile-title\">Open</span></a>";
+    }
+  } else {
+    for (const f4::TopSite& site : sites) {
+      const std::wstring host = Utf8ToWide(site.host);
+      const uint32_t color = f4::ColorForText(site.host);
+      wchar_t initial = L'?';
+      for (wchar_t c : host) {
+        if (std::isalnum(static_cast<unsigned char>(c))) {
+          initial = static_cast<wchar_t>(std::towupper(c));
+          break;
+        }
+      }
+      body += L"<a class=\"tile\" href=\"#\" data-url=\"" + EscapeHtml(Utf8ToWide(site.url)) +
+              L"\"><span class=\"tile-icon\" style=\"background:#" +
+              Utf8ToWide(f4::ToHexColor(color)) + L"\">" + std::wstring(1, initial) + L"</span>" +
+              L"<span class=\"tile-host\">" + EscapeHtml(host) + L"</span>" +
+              L"<span class=\"tile-title\">" +
+              EscapeHtml(site.title.empty() ? host : Utf8ToWide(site.title)) + L"</span></a>";
+    }
+  }
+
+  body += L"</div><div class=\"muted\">Ctrl+T new tab &middot; Ctrl+L address &middot; "
+          L"Ctrl+F find &middot; Ctrl+D bookmark &middot; Ctrl+Shift+G game mode</div>";
+  body += Nav();
+
   std::wstring script = std::wstring(kNavScript) + LR"JS(
 const q = document.getElementById('q');
 q.addEventListener('keydown', e => {
   if (e.key === 'Enter' && q.value.trim()) post('f4:search:' + q.value);
 });
 )JS";
-  return Page(L"New tab", body + Nav(), script);
+  return Page(L"New tab", body, script);
 }
 
 std::wstring History(const f4::Config& cfg, const std::vector<f4::HistoryEntry>& entries) {
@@ -428,7 +490,8 @@ std::wstring BuildInternalPage(const std::string& page, const PageContext& ctx) 
     static const std::vector<DownloadView> kEmpty;
     return Downloads(cfg, ctx.downloads ? *ctx.downloads : kEmpty);
   }
-  return NewTab(cfg);
+  static const std::vector<f4::HistoryEntry> kNoHistory;
+  return NewTab(cfg, ctx.history ? *ctx.history : kNoHistory);
 }
 
 }  // namespace f4w

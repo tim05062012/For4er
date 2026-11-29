@@ -2,7 +2,7 @@
 
 <img src="assets/for4er.png" width="72" height="72" alt="For4er icon">
 
-**A browser for people who play games.** Windows x64, v1.0.4.
+**A browser for people who play games.** Windows x64, v1.0.5.
 
 For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
 popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a
@@ -41,7 +41,13 @@ starts — and showing you the megabytes it actually got out of the way.
   low-memory tier automatically, not only while a game runs.
 - **Live usage readout** — real numbers from the OS process tree in the toolbar and at
   `for4er://stats`.
+- **Visible controls** — reload/home/star on the left, downloads/history/bookmarks/menu on
+  the right; the downloads button shows a dot while something is downloading.
+- **New tab with your top sites** — the most visited hosts, derived from local history.
+  No network calls, no suggested content.
 - **Tabs that scale** — the strip shrinks gracefully, then scrolls with the mouse wheel.
+  Each tab carries a letter tile for its site, and the tab menu (`right click`) offers
+  duplicate, copy address, close and close-others.
 - **Keyboard first** — no mouse required for navigation.
 
 ## Requirements
@@ -115,8 +121,8 @@ cmake --install build --prefix dist
 
 | Suite | Command | Covers |
 | --- | --- | --- |
-| `core` | `build\f4tests.exe` | URL grammar, game matching, game-mode hysteresis, config round-trip and settings validation, themes, search engines, storage paths, history, bookmarks, downloads store, Steam manifest parsing, tab-parking and tab-scroll math, formatting, accounting (255 checks) |
-| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip, find-in-page, history and bookmark storage, cookie add/clear round trip (23 checks) |
+| `core` | `build\f4tests.exe` | URL grammar, host parsing, top sites, game matching, game-mode hysteresis, config validation, themes, search engines, storage paths, history, bookmarks, downloads store, Steam manifest parsing, tab-parking and tab-scroll math, formatting, accounting (272 checks) |
+| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip, find-in-page, history and bookmark storage, cookie add/clear round trip, toolbar page opening (25 checks) |
 | `setup_roundtrip` | `scripts\test-install.ps1` | Silent install into a temp dir, file layout, running `--version`, silent uninstall cleanup |
 | `portable_paths` | `scripts\test-portable.ps1` | Marker file switches storage to `<exe>\data`; without it, AppData is used |
 
@@ -144,6 +150,8 @@ touches your profile.
 | `F11`, `Esc` | Hide chrome / restore |
 | Middle-click a tab | Close it |
 | Double-click empty tab strip | New tab |
+| Right-click a tab | Duplicate, copy address, close, close others |
+| Mouse wheel over tabs | Scroll the tab strip |
 
 ## Configuration
 
@@ -186,17 +194,18 @@ repeatedly and samples the OS process tree:
 powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -Runs 3
 ```
 
-Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 1.0.4:
+Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 1.0.5:
 
 | Metric | Value |
 | --- | --- |
 | First tab ready (`readyMs`) | ~234 ms |
-| Private memory, shell + engine | ~193 MB |
-| Processes | 8 |
+| Private memory, shell + engine | ~205 MB |
+| Processes | 9 |
 | Shell process alone (no engine) | ~20 MB |
 
 Startup is sensitive to machine load; `--selftest` also reports `envMs` (environment
-startup) so a loaded machine can be told apart from a regression.
+startup) so a loaded machine can be told apart from a regression. The reported memory is a
+snapshot taken before the selftest's own tab churn, not the live number at exit.
 
 Definitions: *private* is the summed committed private bytes of For4er's process tree
 (the number the OS charges to the app). *Working set* is also reported by the selftest but
@@ -223,8 +232,8 @@ are throttled by WebView2, and game mode additionally demotes them to the low-me
 
 ## Roadmap
 
-- **1.x, Windows**: tab reordering, crash-recovery prompt, cookie per-site rules, code
-  signing, extension story (see `docs/DECISIONS.md`).
+- **1.x, Windows**: real favicons (needs image decoding), tab reordering, crash-recovery
+  prompt, per-site cookie rules, code signing, the extension decision (`docs/DECISIONS.md`).
 - **Linux**: `src/core/` is already OS-independent. The shell needs a GTK/CEF port; the
   WebView2 engine does not exist on Linux, so the Windows shell cannot be reused.
 

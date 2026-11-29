@@ -2,6 +2,7 @@
 
 #include "core/format.h"
 #include "core/search.h"
+#include "core/url.h"
 #include "version.h"
 #include "win/MainWindow.h"
 #include "win/Store.h"
@@ -86,6 +87,7 @@ void MainWindow::SelftestTick() {
 
     // Measure steady state before the lifecycle churn below distorts the numbers.
     SampleMetrics();
+    reportMetrics_ = metrics_;
 
     auto check = [this](bool ok) {
       ++checksTotal_;
@@ -171,6 +173,13 @@ void MainWindow::SelftestTick() {
     check(!gameActive_);
     check(parkedCount_ == 0);
 
+    // Toolbar buttons open the internal pages (same path as clicking them).
+    const size_t beforePages = tabs_.size();
+    OpenInternalPage(L"for4er://downloads");
+    check(tabs_.size() == beforePages + 1);
+    check(ActiveTab() != nullptr &&
+          f4::InternalPage(WideToUtf8(ActiveTab()->url)) == "downloads");
+
     selftestPhase_ = 3;
     selftestPhaseAt_ = now;
     return;
@@ -246,6 +255,7 @@ void MainWindow::SelftestTick() {
 
 void MainWindow::FinishSelftest(bool ok, const std::wstring& detail) {
   selftestOk_ = ok && checksPassed_ == checksTotal_ && checksTotal_ > 0;
+  const f4::SystemSample& sample = reportMetrics_.processCount > 0 ? reportMetrics_ : metrics_;
   int ready = 0;
   for (const auto& tab : tabs_)
     if (tab->ready) ++ready;
@@ -258,9 +268,9 @@ void MainWindow::FinishSelftest(bool ok, const std::wstring& detail) {
            selftestOk_ ? L"true" : L"false", detail.c_str(),
            Utf8ToWide(FOR4ER_VERSION).c_str(), static_cast<int>(tabs_.size()), ready,
            checksTotal_, checksPassed_, firstReadyMs_, envReadyMs_,
-           static_cast<unsigned long long>(metrics_.workingSetBytes),
-           static_cast<unsigned long long>(metrics_.privateBytes), metrics_.cpuPercent,
-           metrics_.processCount, api_.RuntimeVersion().c_str());
+           static_cast<unsigned long long>(sample.workingSetBytes),
+           static_cast<unsigned long long>(sample.privateBytes), sample.cpuPercent,
+           sample.processCount, api_.RuntimeVersion().c_str());
   WriteFileUtf8(selftestOut_, WideToUtf8(json));
 
   selftest_ = false;

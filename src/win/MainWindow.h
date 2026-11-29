@@ -37,7 +37,33 @@ class MainWindow {
   void StartSelftest(const std::wstring& outPath);
 
  private:
-  enum Btn { kBack, kForward, kReload, kHome, kStar, kBtnCount };
+  enum Btn {
+    kBack,
+    kForward,
+    kReload,
+    kHome,
+    kStar,
+    kDownloads,
+    kHistory,
+    kBookmarks,
+    kMenu,
+    kBtnCount
+  };
+
+  enum : int {
+    kCmdHistory = 2001,
+    kCmdBookmarks,
+    kCmdDownloads,
+    kCmdSettings,
+    kCmdAbout,
+    kCmdGameMode,
+    kCmdZoomReset,
+    kCmdExit,
+    kCmdTabClose,
+    kCmdTabCloseOthers,
+    kCmdTabDuplicate,
+    kCmdTabCopyUrl,
+  };
 
   struct Rect {
     int x = 0, y = 0, w = 0, h = 0;
@@ -137,6 +163,11 @@ class MainWindow {
   void CycleTab(int delta);
   void OpenSettings();
   void AdjustZoom(double factor);
+  void OpenInternalPage(const wchar_t* page);
+  void ShowMainMenu();
+  void ShowTabMenu();
+  void CopyToClipboard(const std::wstring& text);
+  int ActiveDownloads() const;
   void HandleAccelerator(int vk, bool ctrl, bool shift, bool alt, bool* handled);
 
   // --- game mode
@@ -241,6 +272,7 @@ class MainWindow {
   bool hoverPlus_ = false;
   int hoverTab_ = -1;
   int hoverClose_ = -1;
+  uint64_t contextTabId_ = 0;
 
   bool chromeHidden_ = false;
   bool toastOn_ = false;
@@ -262,6 +294,7 @@ class MainWindow {
   int cookieCount_ = -1;
 
   f4::SystemSample metrics_;
+  f4::SystemSample reportMetrics_;
   uint64_t prevCpu100ns_ = 0;
   ULONGLONG prevSampleTick_ = 0;
 

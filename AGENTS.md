@@ -1,6 +1,6 @@
 # AGENTS.md
 
-For4er — a browser for gamers. v1.0.4, Windows x64. Native Win32 shell + WebView2
+For4er — a browser for gamers. v1.0.5, Windows x64. Native Win32 shell + WebView2
 (Chromium) rendering. Not CEF: see `docs/DECISIONS.md` (no MSVC on the build host, and the
 WebView2 runtime is already present, so the binary stays ~0.4 MB).
 
@@ -32,10 +32,10 @@ powershell -ExecutionPolicy Bypass -File scripts\make-icon.ps1     # regenerate 
 
 `--selftest` launches Chromium, opens tabs, verifies navigation, tab lifecycle, game-mode
 enter/exit, the settings round-trip, find-in-page against a fixture page, history and
-bookmark storage, and a cookie add/clear round trip through the real cookie manager.
-23 checks; it writes JSON and exits 0 only if all pass. `ctest` runs it as
-`browser_selftest`. It uses its own storage under `%TEMP%\For4er-selftest`, so it can
-mutate settings safely.
+bookmark storage, a cookie add/clear round trip through the real cookie manager, and opening
+an internal page through the toolbar command path. 25 checks; it writes JSON and exits 0
+only if all pass. `ctest` runs it as `browser_selftest`. It uses its own storage under
+`%TEMP%\For4er-selftest`, so it can mutate settings safely.
 
 `ctest` runs four suites: `core`, `browser_selftest`, `setup_roundtrip` (silent install +
 uninstall into a temp dir) and `portable_paths` (marker file switches storage to
@@ -118,6 +118,15 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   clearing uses `Network.clearBrowserCache` over CDP. Both are wired to Settings → Privacy.
 - The tab strip shrinks to a minimum width, then scrolls horizontally; `tabScrollX_` is
   clamped with `f4::ClampTabScroll` and wheel input over the strip adjusts it.
+- Toolbar buttons are laid out in two clusters: `kBack..kStar` on the left, the rest on the
+  right before the HUD. Command ids live in the class (`kCmdHistory` …) because the menu
+  handlers and WM_COMMAND need them from another translation unit.
+- Menus are native `TrackPopupMenu` calls; the tab context menu stores the target in
+  `contextTabId_`. Do not add custom-painted menus.
+- New-tab tiles and tab letter icons come from `f4::TopSites` / `f4::ColorForText`; no
+  favicon decoding is done (see `docs/DECISIONS.md`).
+- `Selftest` uses `reportMetrics_`, a snapshot taken before its own tab churn; the live
+  `metrics_` is overwritten by the 1 s timer and would report test artifacts.
 - Steam scanning reads `HKCU\Software\Valve\Steam\SteamPath`, `libraryfolders.vdf` and
   `appmanifest_*.acf`, then ranks executables with `f4::PickGameExecutable`. It only adds
   rules; it never edits existing ones.
@@ -164,8 +173,8 @@ repository contains source only; binaries belong in release assets.
 ## Layout
 
 - `src/core/` — url, config (+ `ApplySetting`), theme, search, paths, history, bookmarks,
-  downloads store, steam manifests, tab parking/scroll, game matching + game-mode state
-  machine, format, metrics
+  downloads store, sites (top sites + colours), steam manifests, tab parking/scroll, game
+  matching + game-mode state machine, format, metrics
 - `src/win/` — `main.cpp` entry, `MainWindow*.cpp` (chrome/tabs/web/game/settings/find/
   history/bookmarks), `WebHost` (loader + env options), `SteamScan`, `ProcStats`, `Power`,
   `Store`, `InternalPages`, `Trace`, `Selftest`

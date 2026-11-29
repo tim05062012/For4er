@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwctype>
 
 #include "core/downloads.h"
 #include "core/format.h"
+#include "core/sites.h"
 #include "core/tabs.h"
 #include "core/url.h"
 #include "version.h"
@@ -23,6 +25,10 @@ namespace f4w {
 namespace {
 
 constexpr wchar_t kClassName[] = L"For4erMainWindow";
+
+COLORREF ToColor(uint32_t rgb) {
+  return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
 
 UINT DpiOf(HWND hwnd) {
   using Fn = UINT(WINAPI*)(HWND);
@@ -279,6 +285,34 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     case WM_COMMAND:
+      switch (LOWORD(wp)) {
+        case kCmdHistory: OpenInternalPage(L"for4er://history"); return 0;
+        case kCmdBookmarks: OpenInternalPage(L"for4er://bookmarks"); return 0;
+        case kCmdDownloads: OpenInternalPage(L"for4er://downloads"); return 0;
+        case kCmdSettings: OpenInternalPage(L"for4er://settings"); return 0;
+        case kCmdAbout: OpenInternalPage(L"for4er://about"); return 0;
+        case kCmdGameMode: ToggleManualGameMode(); return 0;
+        case kCmdZoomReset: AdjustZoom(0.0); return 0;
+        case kCmdExit: PostMessageW(hwnd_, WM_CLOSE, 0, 0); return 0;
+        case kCmdTabClose: CloseTab(contextTabId_); return 0;
+        case kCmdTabDuplicate:
+          if (Tab* tab = FindTab(contextTabId_)) AddTab(tab->url, true);
+          return 0;
+        case kCmdTabCopyUrl:
+          if (Tab* tab = FindTab(contextTabId_)) CopyToClipboard(tab->url);
+          return 0;
+        case kCmdTabCloseOthers: {
+          const uint64_t keep = contextTabId_;
+          std::vector<uint64_t> ids;
+          ids.reserve(tabs_.size());
+          for (const auto& tab : tabs_)
+            if (tab->id != keep) ids.push_back(tab->id);
+          for (uint64_t id : ids) CloseTab(id);
+          return 0;
+        }
+        default:
+          break;
+      }
       if (LOWORD(wp) == 101 && HIWORD(wp) == EN_CHANGE) {
         ApplyFindQuery();
         return 0;
@@ -353,6 +387,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case kReload: Reload(); return 0;
         case kHome: GoHome(); return 0;
         case kStar: ToggleBookmarkForActive(); return 0;
+        case kDownloads: OpenInternalPage(L"for4er://downloads"); return 0;
+        case kHistory: OpenInternalPage(L"for4er://history"); return 0;
+        case kBookmarks: OpenInternalPage(L"for4er://bookmarks"); return 0;
+        case kMenu: ShowMainMenu(); return 0;
         default: break;
       }
       return 0;
@@ -371,6 +409,18 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       break;
+    }
+    case WM_RBUTTONUP: {
+      const int x = static_cast<short>(LOWORD(lp));
+      const int y = static_cast<short>(HIWORD(lp));
+      for (const auto& tab : tabs_) {
+        if (tab->rect.Contains(x, y)) {
+          contextTabId_ = tab->id;
+          ShowTabMenu();
+          return 0;
+        }
+      }
+      return 0;
     }
     case WM_LBUTTONDBLCLK: {
       const int x = static_cast<short>(LOWORD(lp));
@@ -467,15 +517,25 @@ void MainWindow::Layout() {
 
   const int by = tabH + S(8);
   const int bw = S(32);
+  const int leftCount = kStar + 1;
   int bx = S(8);
-  for (int i = 0; i < kBtnCount; ++i) {
+  for (int i = 0; i < leftCount; ++i) {
     btnRect_[i] = {bx, by, bw, bw};
     bx += bw + S(2);
   }
 
+  const int rightCount = kBtnCount - leftCount;
+  const int clusterW = rightCount * (bw + S(2));
   const int hudW = S(216);
+  const int clusterX = std::max(bx + S(140), width - hudW - clusterW - S(8));
+  int rx = clusterX;
+  for (int i = leftCount; i < kBtnCount; ++i) {
+    btnRect_[i] = {rx, by, bw, bw};
+    rx += bw + S(2);
+  }
+
   const int ax = bx + S(6);
-  const int addressW = std::max(S(120), width - ax - hudW - S(8));
+  const int addressW = std::max(S(120), clusterX - ax - S(8));
   addressRect_ = {ax, tabH + S(9), addressW, S(30)};
   hudRect_ = {width - hudW, by, hudW - S(8), bw};
   gameRect_ = {hudRect_.x, by, S(74), bw - S(4)};
@@ -566,6 +626,23 @@ void MainWindow::DrawTabStrip(HDC dc) {
     RECT textRect = r;
     textRect.left += S(12);
     textRect.right -= S(34);
+
+    const std::wstring host = Utf8ToWide(f4::HostOf(WideToUtf8(tab.url)));
+    wchar_t initial = L'\u2022';
+    for (wchar_t c : host) {
+      if (std::iswalnum(c)) {
+        initial = static_cast<wchar_t>(std::towupper(c));
+        break;
+      }
+    }
+    const RECT tile =
+        MakeRect(textRect.left, r.top + ((r.bottom - r.top) - S(16)) / 2, S(16), S(16));
+    FillRound(dc, tile, S(4),
+              ToColor(f4::ColorForText(host.empty() ? WideToUtf8(tab.url) : WideToUtf8(host))));
+    TextIn(dc, fontSmall_, RGB(255, 255, 255), std::wstring(1, initial), tile,
+           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    textRect.left += S(22);
+
     std::wstring title = tab.title.empty() ? L"New tab" : tab.title;
     if (tab.parked) title += L"  |";
     TextIn(dc, active ? fontBold_ : fontUi_, active ? palette_.text : palette_.dim, title, textRect,
@@ -673,6 +750,46 @@ void MainWindow::DrawButton(HDC dc, int which, const Rect& r, bool enabled) {
       }
       break;
     }
+    case kDownloads: {
+      MoveToEx(dc, cx, cy - u, nullptr);
+      LineTo(dc, cx, cy + u / 2);
+      MoveToEx(dc, cx - u / 2, cy, nullptr);
+      LineTo(dc, cx, cy + u / 2 + S(1));
+      LineTo(dc, cx + u / 2, cy);
+      MoveToEx(dc, cx - u, cy + u + S(2), nullptr);
+      LineTo(dc, cx + u, cy + u + S(2));
+      break;
+    }
+    case kHistory: {
+      Ellipse(dc, cx - u, cy - u, cx + u, cy + u);
+      MoveToEx(dc, cx, cy, nullptr);
+      LineTo(dc, cx, cy - u + S(2));
+      MoveToEx(dc, cx, cy, nullptr);
+      LineTo(dc, cx + u - S(2), cy);
+      break;
+    }
+    case kBookmarks: {
+      POINT ribbon[5] = {{cx - u + S(1), cy - u - S(1)},
+                         {cx + u - S(1), cy - u - S(1)},
+                         {cx + u - S(1), cy + u + S(1)},
+                         {cx, cy + u - S(2)},
+                         {cx - u + S(1), cy + u + S(1)}};
+      Polyline(dc, ribbon, 5);
+      MoveToEx(dc, ribbon[4].x, ribbon[4].y, nullptr);
+      LineTo(dc, ribbon[0].x, ribbon[0].y);
+      break;
+    }
+    case kMenu: {
+      HBRUSH dot = CreateSolidBrush(color);
+      HGDIOBJ oldFill = SelectObject(dc, dot);
+      for (int dy : {-u, 0, u}) {
+        const int r = std::max(1, S(2));
+        Ellipse(dc, cx - r, cy + dy - r, cx + r, cy + dy + r);
+      }
+      SelectObject(dc, oldFill);
+      DeleteObject(dot);
+      break;
+    }
     default:
       break;
   }
@@ -700,6 +817,23 @@ void MainWindow::DrawToolbar(HDC dc) {
   DrawButton(dc, kForward, btnRect_[kForward], canForward || hoverBtn_ == kForward);
   DrawButton(dc, kReload, btnRect_[kReload], true);
   DrawButton(dc, kHome, btnRect_[kHome], true);
+  DrawButton(dc, kStar, btnRect_[kStar], true);
+  DrawButton(dc, kDownloads, btnRect_[kDownloads], true);
+  DrawButton(dc, kHistory, btnRect_[kHistory], true);
+  DrawButton(dc, kBookmarks, btnRect_[kBookmarks], true);
+  DrawButton(dc, kMenu, btnRect_[kMenu], true);
+
+  const int pending = ActiveDownloads();
+  if (pending > 0) {
+    const Rect& r = btnRect_[kDownloads];
+    HBRUSH dot = CreateSolidBrush(palette_.accent);
+    HGDIOBJ oldBrush = SelectObject(dc, dot);
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    Ellipse(dc, r.x + r.w - S(10), r.y + S(3), r.x + r.w - S(4), r.y + S(9));
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBrush);
+    DeleteObject(dot);
+  }
 
   const RECT field = MakeRect(addressRect_.x, addressRect_.y, addressRect_.w, addressRect_.h);
   FillRound(dc, field, S(9), palette_.field);
@@ -720,11 +854,13 @@ void MainWindow::DrawToolbar(HDC dc) {
 
   std::wstring hud = Utf8ToWide(f4::FormatBytes(metrics_.privateBytes)) + L"  |  " +
                      Utf8ToWide(f4::FormatPercent(metrics_.cpuPercent));
+  if (pending > 0) hud += L"  |  " + std::to_wstring(pending) + L" downloading";
   if (parkedCount_ > 0) hud += L"  |  " + std::to_wstring(parkedCount_) + L" parked";
   TextIn(dc, fontSmall_, palette_.dim, hud, MakeRect(hudRect_.x, hudRect_.y, hudRect_.w, hudRect_.h),
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-  FillRectColor(dc, MakeRect(0, bar.bottom - 1, bar.right, 1), palette_.line);
+  FillRectColor(dc, MakeRect(0, bar.bottom - 1, bar.right, 1),
+                (tab && tab->loading) ? palette_.accent : palette_.line);
 }
 
 void MainWindow::DrawToast(HDC dc) {
