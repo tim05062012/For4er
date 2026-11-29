@@ -9,8 +9,10 @@
 #include "core/config.h"
 #include "version.h"
 #include "win/MainWindow.h"
+#include "win/Image.h"
 #include "win/Store.h"
 #include "win/Text.h"
+#include "win/Update.h"
 
 namespace {
 
@@ -54,6 +56,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   bool selftest = false;
   bool showPaths = false;
+  bool checkUpdates = false;
   std::wstring selftestPath = L"selftest.json";
   std::wstring initialUrl;
   for (int i = 1; i < argc; ++i) {
@@ -63,6 +66,8 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
       if (i + 1 < argc) selftestPath = argv[i + 1];
     } else if (arg == L"--paths") {
       showPaths = true;
+    } else if (arg == L"--check-updates") {
+      checkUpdates = true;
     } else if (arg == L"--open") {
       if (i + 1 < argc) initialUrl = argv[++i];
     } else if (arg == L"--version") {
@@ -75,6 +80,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
                      L"  for4er.exe --selftest out  headless verification, writes JSON\n"
                      L"  for4er.exe --open <url>    open a URL\n"
                      L"  for4er.exe --paths         show storage locations (portable vs installed)\n"
+                     L"  for4er.exe --check-updates query the latest GitHub release\n"
                      L"  for4er.exe --version       print version");
       if (argv) LocalFree(argv);
       return 0;
@@ -104,6 +110,19 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
     PrintToConsole(std::wstring(L"mode=") + (paths.portable ? L"portable" : L"installed") +
                    L"\ndata=" + paths.dataRoot + L"\nconfig=" + paths.config +
                    L"\nsession=" + paths.session + L"\nuserData=" + paths.userData);
+    CoUninitialize();
+    return 0;
+  }
+
+  if (checkUpdates) {
+    const f4w::UpdateInfo info = f4w::CheckLatestRelease(f4w::Utf8ToWide(FOR4ER_VERSION));
+    if (!info.ok) {
+      PrintToConsole(L"update check failed: " + info.error);
+      CoUninitialize();
+      return 2;
+    }
+    PrintToConsole(L"current=v" + f4w::Utf8ToWide(FOR4ER_VERSION) + L"\nlatest=" + info.latest +
+                   L"\navailable=" + (info.newer ? L"1" : L"0") + L"\nurl=" + info.url);
     CoUninitialize();
     return 0;
   }
@@ -154,6 +173,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
 
   const bool selftestOk = window->SelftestSucceeded();
   delete window;
+  f4w::ShutdownImageSupport();
   CoUninitialize();
   return selftest ? (selftestOk ? 0 : 3) : 0;
 }

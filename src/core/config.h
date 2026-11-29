@@ -31,6 +31,7 @@ struct Config {
   bool lowerPriorityInGameMode = true;
   int pollMs = 1500;
   int discardAfterMinutes = 15;  // 0 = never auto-park background tabs
+  std::vector<std::string> forgetSites;  // cookies cleared for these hosts on startup
   std::vector<GameRule> games;
   std::vector<Workspace> workspaces;
 
@@ -43,6 +44,10 @@ struct Config {
   // Validated mutation used by the settings page. Returns false and fills `error` when
   // the key is unknown or the value is invalid; the config is left untouched then.
   bool ApplySetting(std::string_view key, std::string_view value, std::string* error = nullptr);
+
+  bool AddForgetSite(std::string_view host);
+  bool RemoveForgetSite(std::string_view host);
+  bool IsForgetSite(std::string_view host) const;
 
   const Workspace* FindWorkspace(std::string_view name) const;
   Workspace* FindWorkspace(std::string_view name);

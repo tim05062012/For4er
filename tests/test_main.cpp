@@ -11,12 +11,14 @@
 #include "core/game.h"
 #include "core/history.h"
 #include "core/metrics.h"
+#include "core/order.h"
 #include "core/paths.h"
 #include "core/search.h"
 #include "core/sites.h"
 #include "core/steam.h"
 #include "core/tabs.h"
 #include "core/theme.h"
+#include "core/update.h"
 #include "core/url.h"
 #include "version.h"
 
@@ -586,6 +588,56 @@ void TestSitesAndHosts() {
         f4::ColorForText("a") == f4::ColorForText("b"));  // stable palette, no crash
 }
 
+void TestUpdatesAndOrder() {
+  GROUP("updates-order");
+  CHECK(f4::IsNewerVersion("1.0.5", "1.0.6"));
+  CHECK(f4::IsNewerVersion("1.0.5", "v1.1.0"));
+  CHECK(f4::IsNewerVersion("1.9.9", "2.0.0"));
+  CHECK(!f4::IsNewerVersion("2.0.0", "2.0.0"));
+  CHECK(!f4::IsNewerVersion("2.0.1", "2.0.0"));
+  CHECK(!f4::IsNewerVersion("2.0.0", "garbage"));
+
+  const std::string json =
+      "{\"tag_name\":\"v2.0.1\",\"assets\":[{\"name\":\"for4er-2.0.1-win64.zip\","
+      "\"browser_download_url\":\"https://example.com/a.zip\"},{\"name\":"
+      "\"For4erSetup-2.0.1.exe\",\"browser_download_url\":\"https://example.com/s.exe\"}]}";
+  CHECK_STR(f4::ExtractJsonString(json, "tag_name"), "v2.0.1");
+  CHECK_STR(f4::ExtractJsonString(json, "browser_download_url"), "https://example.com/a.zip");
+  CHECK_STR(f4::ExtractJsonString(json, "missing"), "");
+  CHECK_STR(f4::ExtractJsonString("{\"k\":\"a\\\"b\"}", "k"), "a\"b");
+
+  std::vector<int> items = {1, 2, 3, 4};
+  f4::MoveItem(items, 0, 3);
+  CHECK_EQ(items[3], 1);
+  CHECK_EQ(items[0], 2);
+  f4::MoveItem(items, 3, 0);
+  CHECK_EQ(items[0], 1);
+  const std::vector<int> before = items;
+  f4::MoveItem(items, 9, 0);  // out of range is a no-op
+  CHECK(items == before);
+}
+
+void TestForgetSites() {
+  GROUP("forget-sites");
+  f4::Config cfg = f4::Config::Defaults();
+  CHECK(cfg.forgetSites.empty());
+  CHECK(cfg.AddForgetSite("Example.COM"));
+  CHECK(cfg.IsForgetSite("example.com"));
+  CHECK(!cfg.AddForgetSite("example.com"));  // no duplicates
+  CHECK(cfg.AddForgetSite("a.example"));
+  CHECK_EQ(static_cast<int>(cfg.forgetSites.size()), 2);
+
+  const std::string text = cfg.Serialize();
+  f4::Config parsed = f4::Config::Parse(text);
+  CHECK_EQ(static_cast<int>(parsed.forgetSites.size()), 2);
+  CHECK(parsed.IsForgetSite("example.com"));
+  CHECK(parsed.IsForgetSite("a.example"));
+
+  CHECK(parsed.RemoveForgetSite("example.com"));
+  CHECK(!parsed.IsForgetSite("example.com"));
+  CHECK(!parsed.RemoveForgetSite("example.com"));
+}
+
 void TestFormatAndMetrics() {  GROUP("metrics");
   CHECK_STR(f4::FormatBytes(512), "512 B");
   CHECK_STR(f4::FormatBytes(2048), "2 KB");
@@ -644,6 +696,8 @@ int main() {
   TestSteamParsing();
   TestTabParking();
   TestSitesAndHosts();
+  TestUpdatesAndOrder();
+  TestForgetSites();
   TestFormatAndMetrics();
   std::printf("%d checks, %d failure(s)\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

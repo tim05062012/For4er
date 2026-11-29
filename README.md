@@ -2,7 +2,7 @@
 
 <img src="assets/for4er.png" width="72" height="72" alt="For4er icon">
 
-**A browser for people who play games.** Windows x64, v1.0.5.
+**A browser for people who play games.** Windows x64, v2.0.0.
 
 For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
 popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a
@@ -35,6 +35,17 @@ starts — and showing you the megabytes it actually got out of the way.
   across restarts.
 - **Privacy controls** — clear cookies, cache or history from Settings; cookies live in the
   profile under the data folder.
+- **Per-site cookies** — clear one site's cookies now, or add it to "forget on start" so its
+  cookies are dropped every time For4er launches.
+- **Crash recovery** — after an unclean exit the next start offers to restore the previous
+  session instead of silently discarding or force-restoring it.
+- **Real favicons** — decoded from the engine (PNG) and shown in the tab strip; a coloured
+  letter tile is used until one arrives.
+- **Draggable tabs** — reorder by dragging; the order is what the session restores.
+- **Download controls** — pause, resume and cancel from `for4er://downloads`.
+- **Filter** history and bookmarks without leaving the page.
+- **Update check** in the menu (`⋯` → Check for updates); it opens the release page when a
+  newer version exists.
 - **Steam library scan** — reads installed `appmanifest_*.acf` files, guesses each game's
   executable, and adds the rules in one click instead of typing exe names.
 - **Idle tab parking** — background tabs idle past a configurable timeout drop into the
@@ -100,7 +111,9 @@ Releases ship two ways to use For4er.
   profile live in `data\` beside it, so the folder travels on a USB stick
 - delete the folder to remove it; nothing is written to AppData
 
-Both builds are unsigned, so SmartScreen may warn on first launch.
+Both builds are unsigned by default, so SmartScreen may warn on first launch. The release
+workflow signs them when a certificate is configured (`F4_SIGN_PFX_BASE64`); see
+`scripts/sign.ps1`.
 
 Run from a local build:
 
@@ -121,8 +134,8 @@ cmake --install build --prefix dist
 
 | Suite | Command | Covers |
 | --- | --- | --- |
-| `core` | `build\f4tests.exe` | URL grammar, host parsing, top sites, game matching, game-mode hysteresis, config validation, themes, search engines, storage paths, history, bookmarks, downloads store, Steam manifest parsing, tab-parking and tab-scroll math, formatting, accounting (272 checks) |
-| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip, find-in-page, history and bookmark storage, cookie add/clear round trip, toolbar page opening (25 checks) |
+| `core` | `build\f4tests.exe` | URL grammar, host parsing, top sites, game matching, game-mode hysteresis, config validation, themes, search engines, storage paths, history, bookmarks, downloads store, Steam manifest parsing, tab-parking and tab-scroll math, version comparison, release JSON, sequence moves, formatting, accounting (298 checks) |
+| `browser_selftest` | `build\for4er.exe --selftest out.json` | Real Chromium: environment, tab creation, navigation, tab lifecycle, game-mode enter/exit, settings round-trip, find-in-page, history and bookmark storage, cookie add/clear round trip, toolbar command paths, favicon decoding (26 checks) |
 | `setup_roundtrip` | `scripts\test-install.ps1` | Silent install into a temp dir, file layout, running `--version`, silent uninstall cleanup |
 | `portable_paths` | `scripts\test-portable.ps1` | Marker file switches storage to `<exe>\data`; without it, AppData is used |
 
@@ -149,6 +162,7 @@ touches your profile.
 | `Ctrl+Shift+I` | DevTools |
 | `F11`, `Esc` | Hide chrome / restore |
 | Middle-click a tab | Close it |
+| Drag a tab | Reorder it |
 | Double-click empty tab strip | New tab |
 | Right-click a tab | Duplicate, copy address, close, close others |
 | Mouse wheel over tabs | Scroll the tab strip |
@@ -181,6 +195,9 @@ VALORANT-Win64-Shipping.exe=Valorant
 [workspace:CS2]
 tab=https://www.hltv.org/
 tab=for4er://stats
+
+[cookies]
+forget=example.com       # cookies dropped for this host on every start
 ```
 
 Game patterns are case-insensitive and support `*` and `?`.
@@ -194,12 +211,12 @@ repeatedly and samples the OS process tree:
 powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -Runs 3
 ```
 
-Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 1.0.5:
+Reference machine (Windows, WebView2 158, 3 internal tabs), measured 2026-11-29 on 2.0.0:
 
 | Metric | Value |
 | --- | --- |
-| First tab ready (`readyMs`) | ~234 ms |
-| Private memory, shell + engine | ~205 MB |
+| First tab ready (`readyMs`) | ~250 ms |
+| Private memory, shell + engine | ~207 MB |
 | Processes | 9 |
 | Shell process alone (no engine) | ~20 MB |
 
@@ -232,8 +249,9 @@ are throttled by WebView2, and game mode additionally demotes them to the low-me
 
 ## Roadmap
 
-- **1.x, Windows**: real favicons (needs image decoding), tab reordering, crash-recovery
-  prompt, per-site cookie rules, code signing, the extension decision (`docs/DECISIONS.md`).
+- **1.x/2.x, Windows**: per-site cookie *blocking* is not exposed by WebView2, so only
+  clearing is offered; tab groups, a session manager UI, and extension support remain open
+  questions (extensions require an engine change, see `docs/DECISIONS.md`).
 - **Linux**: `src/core/` is already OS-independent. The shell needs a GTK/CEF port; the
   WebView2 engine does not exist on Linux, so the Windows shell cannot be reused.
 

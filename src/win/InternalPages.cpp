@@ -199,6 +199,7 @@ std::wstring History(const f4::Config& cfg, const std::vector<f4::HistoryEntry>&
   if (entries.empty()) {
     body += L"<div class=\"card\"><div class=\"empty\">Nothing yet. Pages you visit show up here.</div></div>";
   } else {
+    body += L"<input id=\"filter\" placeholder=\"Filter history\" style=\"margin-bottom:10px\">";
     body += L"<div class=\"card\">";
     size_t shown = 0;
     for (const f4::HistoryEntry& e : entries) {
@@ -216,8 +217,32 @@ std::wstring History(const f4::Config& cfg, const std::vector<f4::HistoryEntry>&
   std::wstring script = std::wstring(kNavScript) + LR"JS(
 const clear = document.getElementById('clear');
 if (clear) clear.addEventListener('click', () => post('f4:clearhistory'));
+const filter = document.getElementById('filter');
+if (filter) filter.addEventListener('input', () => {
+  const q = filter.value.toLowerCase();
+  for (const hit of document.querySelectorAll('.hit'))
+    hit.style.display = hit.textContent.toLowerCase().includes(q) ? '' : 'none';
+});
 )JS";
   return Page(L"History", body, script);
+}
+
+std::wstring Restore(const f4::Config& cfg, int count) {
+  std::wstring body = ThemeStyle(cfg) + L"<h1>Restore tabs</h1>";
+  body += L"<div class=\"card\"><p style=\"margin:0 0 8px\">For4er did not close cleanly last time.</p>";
+  body += L"<p style=\"margin:0\" class=\"dim\">" + std::to_wstring(count) +
+          L" tab(s) from the previous session are available.</p></div>";
+  body += L"<p><button id=\"restore\">Restore tabs</button> "
+          L"<button id=\"discard\">Start fresh</button></p>";
+  body += L"<div class=\"muted\">Starting fresh clears the saved session. History and "
+          L"bookmarks are kept.</div>";
+
+  std::wstring script = LR"JS(
+function post(m){ chrome.webview.postMessage(m); }
+document.getElementById('restore').addEventListener('click', () => post('f4:restore'));
+document.getElementById('discard').addEventListener('click', () => post('f4:discard'));
+)JS";
+  return Page(L"Restore tabs", body, script);
 }
 
 std::wstring Bookmarks(const f4::Config& cfg, const std::vector<f4::HistoryEntry>& entries) {
@@ -225,6 +250,7 @@ std::wstring Bookmarks(const f4::Config& cfg, const std::vector<f4::HistoryEntry
   if (entries.empty()) {
     body += L"<div class=\"card\"><div class=\"empty\">No bookmarks yet. Press Ctrl+D on a page.</div></div>";
   } else {
+    body += L"<input id=\"filter\" placeholder=\"Filter bookmarks\" style=\"margin-bottom:10px\">";
     body += L"<div class=\"card\">";
     for (const f4::HistoryEntry& e : entries) {
       const std::wstring url = Utf8ToWide(e.url);
@@ -246,6 +272,12 @@ document.addEventListener('click', e => {
   e.preventDefault();
   post('f4:bookmark:del:' + b.dataset.target);
 });
+const filter = document.getElementById('filter');
+if (filter) filter.addEventListener('input', () => {
+  const q = filter.value.toLowerCase();
+  for (const hit of document.querySelectorAll('.hit'))
+    hit.style.display = hit.textContent.toLowerCase().includes(q) ? '' : 'none';
+});
 )JS";
   return Page(L"Bookmarks", body, script);
 }
@@ -266,9 +298,20 @@ std::wstring Downloads(const f4::Config& cfg, const std::vector<DownloadView>& i
               EscapeHtml(d.state) + L" &middot; " + EscapeHtml(FormatDownloadSize(d)) + L"</span></div>";
       body += L"<div class=\"row\"><span class=\"v small dim\" style=\"word-break:break-all\">" +
               EscapeHtml(d.path) + L"</span><span style=\"white-space:nowrap\">";
-      body += L"<button data-act=\"open\" data-path=\"" + EscapeHtml(d.path) + L"\">Open</button> ";
-      body += L"<button data-act=\"folder\" data-path=\"" + EscapeHtml(d.path) +
-              L"\">Show folder</button>";
+      auto button = [&](const wchar_t* act, const wchar_t* label) {
+        body += L"<button data-act=\"" + std::wstring(act) + L"\" data-path=\"" +
+                EscapeHtml(d.path) + L"\">" + label + L"</button> ";
+      };
+      if (d.state == L"in progress") {
+        button(L"pause", L"Pause");
+        button(L"cancel", L"Cancel");
+      } else if (d.state == L"paused" || d.state == L"interrupted") {
+        button(L"resume", L"Resume");
+        button(L"cancel", L"Cancel");
+      } else if (d.state == L"completed") {
+        button(L"open", L"Open");
+      }
+      button(L"folder", L"Show folder");
       body += L"</span></div>";
     }
     body += L"</div>";
@@ -280,7 +323,10 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const path = b.dataset.path;
-  post((b.dataset.act === 'open' ? 'f4:openpath:' : 'f4:showpath:') + path);
+  const act = b.dataset.act;
+  if (act === 'open') post('f4:openpath:' + path);
+  else if (act === 'folder') post('f4:showpath:' + path);
+  else post('f4:dl:' + act + ':' + path);
 });
 )JS";
   return Page(L"Downloads", body, script);
@@ -360,6 +406,16 @@ std::wstring Settings(const f4::Config& cfg, const PageContext& ctx) {
           L"<button id=\"clearcache\">Clear cache</button></div>";
   body += L"<div class=\"row\"><span class=\"k\">Browsing history</span>"
           L"<button id=\"clearhistory\">Clear history</button></div>";
+  body += L"<div class=\"row\"><span class=\"k\">Per-site cookies</span><span>"
+          L"<input id=\"site\" placeholder=\"example.com\" style=\"width:170px;padding:7px 10px\"> "
+          L"<button id=\"clearsite\">Clear now</button> "
+          L"<button id=\"forget\">Forget on start</button></span></div>";
+  for (const std::string& site : cfg.forgetSites) {
+    const std::wstring host = EscapeHtml(Utf8ToWide(site));
+    body += L"<div class=\"row\"><span class=\"k\">Forget on start: " + host + L"</span>"
+            L"<button data-forget=\"" + host +
+            L"\" style=\"padding:4px 10px;font-size:12px\">Remove</button></div>";
+  }
   body += L"</div>";
   body += L"<div class=\"muted\">Cookies live in the profile under the data folder. "
           L"Clearing them signs you out of sites.</div>";
@@ -401,6 +457,18 @@ for (const [id, message] of [['clearcookies', 'f4:clearcookies'], ['clearcache',
   const el = document.getElementById(id);
   if (el) el.addEventListener('click', () => post(message));
 }
+const site = document.getElementById('site');
+const siteValue = () => site ? site.value.trim() : '';
+const clearSite = document.getElementById('clearsite');
+if (clearSite) clearSite.addEventListener('click', () => {
+  if (siteValue()) post('f4:clearsite:' + siteValue());
+});
+const forget = document.getElementById('forget');
+if (forget) forget.addEventListener('click', () => {
+  if (siteValue()) post('f4:forget:' + siteValue());
+});
+for (const b of document.querySelectorAll('[data-forget]'))
+  b.addEventListener('click', () => post('f4:forgetdel:' + b.dataset.forget));
 chrome.webview.addEventListener('message', e => {
   const d = e.data;
   if (!d) return;
@@ -486,6 +554,7 @@ std::wstring BuildInternalPage(const std::string& page, const PageContext& ctx) 
     static const std::vector<f4::HistoryEntry> kEmpty;
     return Bookmarks(cfg, ctx.bookmarks ? *ctx.bookmarks : kEmpty);
   }
+  if (page == "restore") return Restore(cfg, ctx.restoreTabs);
   if (page == "downloads") {
     static const std::vector<DownloadView> kEmpty;
     return Downloads(cfg, ctx.downloads ? *ctx.downloads : kEmpty);

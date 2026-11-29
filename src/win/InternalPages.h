@@ -26,6 +26,7 @@ struct PageContext {
   const std::vector<f4::HistoryEntry>* history = nullptr;
   const std::vector<f4::HistoryEntry>* bookmarks = nullptr;
   const std::vector<DownloadView>* downloads = nullptr;
+  int restoreTabs = 0;
 };
 
 // Internal pages are rendered via NavigateToString and talk to the shell over

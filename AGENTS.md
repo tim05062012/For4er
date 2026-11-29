@@ -1,6 +1,6 @@
 # AGENTS.md
 
-For4er — a browser for gamers. v1.0.5, Windows x64. Native Win32 shell + WebView2
+For4er — a browser for gamers. v2.0.0, Windows x64. Native Win32 shell + WebView2
 (Chromium) rendering. Not CEF: see `docs/DECISIONS.md` (no MSVC on the build host, and the
 WebView2 runtime is already present, so the binary stays ~0.4 MB).
 
@@ -32,10 +32,10 @@ powershell -ExecutionPolicy Bypass -File scripts\make-icon.ps1     # regenerate 
 
 `--selftest` launches Chromium, opens tabs, verifies navigation, tab lifecycle, game-mode
 enter/exit, the settings round-trip, find-in-page against a fixture page, history and
-bookmark storage, a cookie add/clear round trip through the real cookie manager, and opening
-an internal page through the toolbar command path. 25 checks; it writes JSON and exits 0
-only if all pass. `ctest` runs it as `browser_selftest`. It uses its own storage under
-`%TEMP%\For4er-selftest`, so it can mutate settings safely.
+bookmark storage, a cookie add/clear round trip through the real cookie manager, opening
+an internal page through the toolbar command path, and the favicon PNG decoder. 26 checks;
+it writes JSON and exits 0 only if all pass. `ctest` runs it as `browser_selftest`. It uses
+its own storage under `%TEMP%\For4er-selftest`, so it can mutate settings safely.
 
 `ctest` runs four suites: `core`, `browser_selftest`, `setup_roundtrip` (silent install +
 uninstall into a temp dir) and `portable_paths` (marker file switches storage to
@@ -52,6 +52,8 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   unit-testable and portable.
 - Source files are UTF-8. Do not rewrite them with PowerShell `Set-Content`/`-replace`
   (it re-encodes and mangles non-ASCII UI strings); use the editor tools.
+- GDI+ on MinGW needs `<propidl.h>` **before** `<gdiplus.h>` or `PROPID` is undefined.
+  `src/win/Image.cpp` already does this; keep the order.
 - The icon is compiled in: `assets/for4er.rc.in` is configured into the build tree with an
   absolute path to `assets/for4er.ico`, and `src/win/Resources.h` holds `IDI_FOR4ER`.
 - The installer embeds the built binary and loader as RCDATA. `setup_payload.rc` is
@@ -123,10 +125,26 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   handlers and WM_COMMAND need them from another translation unit.
 - Menus are native `TrackPopupMenu` calls; the tab context menu stores the target in
   `contextTabId_`. Do not add custom-painted menus.
-- New-tab tiles and tab letter icons come from `f4::TopSites` / `f4::ColorForText`; no
-  favicon decoding is done (see `docs/DECISIONS.md`).
+- New-tab tiles come from `f4::TopSites`; tab icons are real favicons when the engine
+  provides one, otherwise `f4::ColorForText` letter tiles.
 - `Selftest` uses `reportMetrics_`, a snapshot taken before its own tab churn; the live
   `metrics_` is overwritten by the 1 s timer and would report test artifacts.
+- Favicons: `ICoreWebView2_15::get_FaviconUri` + `GetFavicon(PNG)` → `f4w::DecodePngToIcon`
+  (GDI+) → per-tab `HICON`, freed in `CloseTab`/`CloseAllTabs`. `--selftest` decodes an
+  embedded 1×1 PNG to prove the path works without a network.
+- Crash recovery: a `.running` marker in the data root is written at startup and removed on
+  a clean exit. A leftover marker makes the next start open `for4er://restore` with the
+  saved session in `pendingRestore_` instead of restoring silently. The selftest skips it.
+- Tab drag uses mouse capture, a 6 px threshold and `f4::MoveItem`; order is what the
+  session file stores.
+- Downloads keep live `ICoreWebView2DownloadOperation`s in `downloadOps_` for
+  pause/resume/cancel. Our own `"paused"`/`"cancelled"` states must not be overwritten by
+  the enum in `UpdateDownload`.
+- Per-site cookies: clear with `GetCookies(uri)` + `DeleteCookie`; "forget on start" sites
+  live in `[cookies] forget=`. Applied once on the first controller. Hard blocking is not
+  supported by WebView2 and is not pretended.
+- Update check runs on a `std::thread` (WinHTTP, `--check-updates` for a CLI probe) and
+  posts `kMsgUpdate` with a heap `UpdateInfo`. The menu opens the release page when newer.
 - Steam scanning reads `HKCU\Software\Valve\Steam\SteamPath`, `libraryfolders.vdf` and
   `appmanifest_*.acf`, then ranks executables with `f4::PickGameExecutable`. It only adds
   rules; it never edits existing ones.
@@ -170,14 +188,20 @@ git tag v<ver>; git push origin main --tags
 `dist/release-notes.md` (curated text from `docs/releases/v<ver>.md` plus SHA256). The
 repository contains source only; binaries belong in release assets.
 
+Signing is opt-in: `scripts/sign.ps1` signs `dist/*.exe` when `F4_SIGN_PFX` is set. CI reads
+`secrets.F4_SIGN_PFX_BASE64` / `F4_SIGN_PASSWORD`, signs `build/for4er.exe`, rebuilds the
+installer (it embeds the app), signs it, then packages. Without the secret the step is a
+no-op; never claim a build is signed unless that step ran.
+
 ## Layout
 
-- `src/core/` — url, config (+ `ApplySetting`), theme, search, paths, history, bookmarks,
-  downloads store, sites (top sites + colours), steam manifests, tab parking/scroll, game
-  matching + game-mode state machine, format, metrics
+- `src/core/` — url, config (+ `ApplySetting`, forget sites), theme, search, paths, history,
+  bookmarks, downloads store, sites (top sites + colours), steam manifests, tab
+  parking/scroll, order, update parsing, game matching + game-mode state machine, format,
+  metrics
 - `src/win/` — `main.cpp` entry, `MainWindow*.cpp` (chrome/tabs/web/game/settings/find/
-  history/bookmarks), `WebHost` (loader + env options), `SteamScan`, `ProcStats`, `Power`,
-  `Store`, `InternalPages`, `Trace`, `Selftest`
+  history/bookmarks), `WebHost`, `Image` (GDI+ favicons), `Update` (WinHTTP), `SteamScan`,
+  `ProcStats`, `Power`, `Store`, `InternalPages`, `Trace`, `Selftest`
 - `src/setup/` — installer/uninstaller
 - `tests/` — dependency-free core tests
 - `scripts/` — build, bench, icon, SDK fetch, IID generator, install/portable tests

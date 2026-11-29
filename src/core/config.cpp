@@ -157,6 +157,9 @@ Config Config::Parse(std::string_view text, std::vector<std::string>* warnings) 
       else if (warnings) warnings->push_back("unknown key [workspace:" + name + "] " + e.key);
     } else if (section == "session") {
       // runtime state, handled by the shell; ignored here on purpose
+    } else if (section == "cookies") {
+      if (e.key == "forget" && !e.value.empty()) c.AddForgetSite(e.value);
+      else if (warnings) warnings->push_back("unknown key [cookies] " + e.key);
     } else {
       if (warnings) warnings->push_back("unknown section [" + e.section + "]");
     }
@@ -189,7 +192,32 @@ std::string Config::Serialize() const {
     out += "\n[workspace:" + w.name + "]\n";
     for (const std::string& t : w.tabs) out += "tab=" + t + "\n";
   }
+  if (!forgetSites.empty()) {
+    out += "\n# cookies cleared for these hosts every time For4er starts\n[cookies]\n";
+    for (const std::string& site : forgetSites) out += "forget=" + site + "\n";
+  }
   return out;
+}
+
+bool Config::AddForgetSite(std::string_view host) {
+  const std::string site = ToLowerAscii(Trim(host));
+  if (site.empty()) return false;
+  if (IsForgetSite(site)) return false;
+  forgetSites.push_back(site);
+  return true;
+}
+
+bool Config::RemoveForgetSite(std::string_view host) {
+  const std::string site = ToLowerAscii(Trim(host));
+  const auto it = std::remove(forgetSites.begin(), forgetSites.end(), site);
+  const bool removed = it != forgetSites.end();
+  forgetSites.erase(it, forgetSites.end());
+  return removed;
+}
+
+bool Config::IsForgetSite(std::string_view host) const {
+  const std::string site = ToLowerAscii(Trim(host));
+  return std::find(forgetSites.begin(), forgetSites.end(), site) != forgetSites.end();
 }
 
 const Workspace* Config::FindWorkspace(std::string_view name) const {

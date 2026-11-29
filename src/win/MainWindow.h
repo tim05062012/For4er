@@ -6,6 +6,8 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "core/config.h"
@@ -58,6 +60,7 @@ class MainWindow {
     kCmdAbout,
     kCmdGameMode,
     kCmdZoomReset,
+    kCmdCheckUpdates,
     kCmdExit,
     kCmdTabClose,
     kCmdTabCloseOthers,
@@ -87,7 +90,10 @@ class MainWindow {
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> webview;
     ComPtr<ICoreWebView2_8> web8;
+    ComPtr<ICoreWebView2_15> web15;
     ComPtr<ICoreWebView2_19> web19;
+    HICON favicon = nullptr;
+    std::wstring faviconUri;
   };
 
   MainWindow(HINSTANCE hinst, f4::Config cfg, std::wstring configPath, std::wstring sessionPath);
@@ -97,6 +103,7 @@ class MainWindow {
 
   static constexpr UINT kMsgEnvReady = WM_APP + 1;
   static constexpr UINT kMsgTabReady = WM_APP + 2;
+  static constexpr UINT kMsgUpdate = WM_APP + 3;
   static constexpr UINT kTimerGame = 1;
   static constexpr UINT kTimerMetrics = 2;
   static constexpr UINT kTimerTick = 3;
@@ -133,6 +140,7 @@ class MainWindow {
   void CancelAddress();
   void OnInternalMessage(uint64_t tabId, const std::wstring& msg);
   void OpenDevTools();
+  void RequestFavicon(uint64_t id);
 
   Tab* FindTab(uint64_t id);
   Tab* ActiveTab();
@@ -206,7 +214,16 @@ class MainWindow {
   // --- privacy
   void ClearCookies();
   void ClearCache();
+  void ClearCookiesForHost(const std::wstring& host);
+  void ApplyForgetSites();
   void PostNotice(Tab& tab, const std::wstring& text);
+
+  // --- updates
+  void CheckForUpdates();
+  void HandleUpdateResult(void* info);
+
+  // --- downloads
+  void SetDownloadState(const std::wstring& path, const char* state);
 
   // --- downloads
   void UpdateDownload(const std::wstring& path, COREWEBVIEW2_DOWNLOAD_STATE state,
@@ -274,6 +291,11 @@ class MainWindow {
   int hoverClose_ = -1;
   uint64_t contextTabId_ = 0;
 
+  int dragTabIndex_ = -1;
+  bool draggingTab_ = false;
+  int dragStartX_ = 0;
+  int dragOffsetX_ = 0;
+
   bool chromeHidden_ = false;
   bool toastOn_ = false;
   std::wstring toastText_;
@@ -288,7 +310,10 @@ class MainWindow {
   bool historyDirty_ = false;
   std::vector<f4::HistoryEntry> bookmarks_;
   std::vector<f4::DownloadRecord> downloads_;
+  std::vector<std::pair<std::wstring, ComPtr<ICoreWebView2DownloadOperation>>> downloadOps_;
   std::wstring sessionSignature_;
+  std::thread updateThread_;
+  bool forgetApplied_ = false;
   int tabScrollX_ = 0;
   int tabContentWidth_ = 0;
   int cookieCount_ = -1;
@@ -317,6 +342,8 @@ class MainWindow {
   ULONGLONG createdAt_ = 0;
   int firstReadyMs_ = -1;
   int envReadyMs_ = -1;
+  bool uncleanStart_ = false;
+  std::vector<std::wstring> pendingRestore_;
   std::wstring lastError_;
 };
 

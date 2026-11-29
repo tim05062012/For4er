@@ -12,6 +12,7 @@
 #include "core/url.h"
 #include "version.h"
 #include "win/InternalPages.h"
+#include "win/Image.h"
 #include "win/MainWindow.h"
 #include "win/SteamScan.h"
 #include "win/Store.h"
@@ -107,6 +108,19 @@ void MainWindow::OnEnvironmentReady(HRESULT hr, ICoreWebView2Environment* env) {
     UpdateWindowTitle();
     InvalidateChrome();
     return;
+  }
+
+  // Unclean exit: offer the previous session instead of restoring it silently.
+  if (uncleanStart_) {
+    std::vector<std::wstring> urls = LoadSession();
+    if (!urls.empty()) {
+      pendingRestore_ = urls;
+      AddTab(L"for4er://restore", false);
+      SelectTab(0);
+      UpdateWindowTitle();
+      InvalidateChrome();
+      return;
+    }
   }
 
   std::vector<std::wstring> urls;
@@ -235,6 +249,12 @@ void MainWindow::OnControllerReady(uint64_t id, ICoreWebView2Controller* control
         raw) {
       tab->web8.Attach(static_cast<ICoreWebView2_8*>(raw));
     }
+    raw = nullptr;
+    if (SUCCEEDED(tab->webview->QueryInterface(iid::ICoreWebView2_15,
+                                               reinterpret_cast<void**>(&raw))) &&
+        raw) {
+      tab->web15.Attach(static_cast<ICoreWebView2_15*>(raw));
+    }
     WireTab(id);
     tab->ready = true;
     Navigate(*tab, tab->url);
@@ -243,6 +263,10 @@ void MainWindow::OnControllerReady(uint64_t id, ICoreWebView2Controller* control
   controller->put_Bounds(Rc(contentRect_));
   if (tab->lastActiveMs == 0) tab->lastActiveMs = GetTickCount64();
   if (firstReadyMs_ < 0) firstReadyMs_ = static_cast<int>(GetTickCount64() - createdAt_);
+  if (!forgetApplied_) {
+    forgetApplied_ = true;
+    ApplyForgetSites();
+  }
   RefreshTabVisibility();
   Layout();
   ApplyBounds();
@@ -263,6 +287,15 @@ void MainWindow::WireTab(uint64_t id) {
     settings->put_AreDefaultContextMenusEnabled(TRUE);
     settings->put_IsZoomControlEnabled(TRUE);
     settings->Release();
+  }
+
+  if (tab->web15) {
+    AddHandler(tab->web15.Get(), &ICoreWebView2_15::add_FaviconChanged,
+               iid::ICoreWebView2FaviconChangedEventHandler,
+               [this, id](ICoreWebView2*, IUnknown*) -> HRESULT {
+                 RequestFavicon(id);
+                 return S_OK;
+               });
   }
 
   AddHandler(wv, &ICoreWebView2::add_DocumentTitleChanged,
@@ -428,6 +461,7 @@ void MainWindow::WireTab(uint64_t id) {
 
                  ComPtr<ICoreWebView2DownloadOperation> operation;
                  if (SUCCEEDED(args->get_DownloadOperation(operation.GetAddressOf())) && operation) {
+                   downloadOps_.emplace_back(file, operation);
                    AddHandler(operation.Get(), &ICoreWebView2DownloadOperation::add_StateChanged,
                               iid::ICoreWebView2StateChangedEventHandler,
                               [this, file](ICoreWebView2DownloadOperation* sender,
@@ -459,18 +493,60 @@ void MainWindow::WireTab(uint64_t id) {
   }
 }
 
+void MainWindow::RequestFavicon(uint64_t id) {
+  Tab* tab = FindTab(id);
+  if (!tab || !tab->web15) return;
+
+  LPWSTR uri = nullptr;
+  if (FAILED(tab->web15->get_FaviconUri(&uri)) || !uri) return;
+  const std::wstring value(uri);
+  CoTaskMemFree(uri);
+  if (value.empty() || value == tab->faviconUri) return;
+  tab->faviconUri = value;
+
+  auto* handler = MakeHandler<ICoreWebView2GetFaviconCompletedHandler>(
+      iid::ICoreWebView2GetFaviconCompletedHandler,
+      [this, id](HRESULT hr, IStream* stream) -> HRESULT {
+        Tab* t = FindTab(id);
+        if (!t) return S_OK;
+        if (SUCCEEDED(hr) && stream) {
+          HICON icon = DecodePngToIcon(stream, 16);
+          if (icon) {
+            if (t->favicon) DestroyIcon(t->favicon);
+            t->favicon = icon;
+            InvalidateChrome();
+          }
+        }
+        return S_OK;
+      });
+  tab->web15->GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, handler);
+  handler->Release();
+}
+
+void MainWindow::SetDownloadState(const std::wstring& path, const char* state) {
+  for (f4::DownloadRecord& record : downloads_) {
+    if (lstrcmpiW(Utf8ToWide(record.path).c_str(), path.c_str()) != 0) continue;
+    record.state = state;
+    SaveDownloads();
+    return;
+  }
+}
+
 void MainWindow::UpdateDownload(const std::wstring& path, COREWEBVIEW2_DOWNLOAD_STATE state,
                                 int64_t received, int64_t total) {
   const std::wstring target = path;
   for (f4::DownloadRecord& record : downloads_) {
     if (lstrcmpiW(Utf8ToWide(record.path).c_str(), target.c_str()) != 0) continue;
-    switch (state) {
-      case COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED: record.state = "completed"; break;
-      case COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED: record.state = "interrupted"; break;
-      default: record.state = "in progress"; break;
-    }
     if (received > 0) record.received = static_cast<uint64_t>(received);
     if (total > 0) record.total = static_cast<uint64_t>(total);
+    // Paused/cancelled are our own states; do not let the enum overwrite them.
+    if (record.state != "paused" && record.state != "cancelled") {
+      switch (state) {
+        case COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED: record.state = "completed"; break;
+        case COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED: record.state = "interrupted"; break;
+        default: record.state = "in progress"; break;
+      }
+    }
     SaveDownloads();
     return;
   }
@@ -504,6 +580,7 @@ void MainWindow::Navigate(Tab& tab, const std::wstring& url) {
     ctx.portable = Paths().portable;
     ctx.history = &history_;
     ctx.bookmarks = &bookmarks_;
+    ctx.restoreTabs = static_cast<int>(pendingRestore_.size());
     std::vector<DownloadView> downloadViews;
     downloadViews.reserve(downloads_.size());
     for (const f4::DownloadRecord& record : downloads_) {
@@ -542,6 +619,7 @@ void MainWindow::SelectTab(size_t index) {
 void MainWindow::CloseTab(uint64_t id) {
   const int index = IndexOf(id);
   if (index < 0) return;
+  if (tabs_[index]->favicon) DestroyIcon(tabs_[index]->favicon);
   if (tabs_[index]->controller) tabs_[index]->controller->Close();
   tabs_.erase(tabs_.begin() + index);
   createQueue_.erase(std::remove(createQueue_.begin(), createQueue_.end(), id), createQueue_.end());
@@ -562,8 +640,10 @@ void MainWindow::CloseTab(uint64_t id) {
 }
 
 void MainWindow::CloseAllTabs() {
-  for (auto& tab : tabs_)
+  for (auto& tab : tabs_) {
+    if (tab->favicon) DestroyIcon(tab->favicon);
     if (tab->controller) tab->controller->Close();
+  }
   tabs_.clear();
   createQueue_.clear();
   activeId_ = 0;
@@ -669,6 +749,66 @@ void MainWindow::OnInternalMessage(uint64_t tabId, const std::wstring& msg) {
       if (f4::InternalPage(WideToUtf8(tab->url)) == "bookmarks") Navigate(*tab, tab->url);
     }
     InvalidateChrome();
+    return;
+  }
+  if (msg == L"f4:restore") {
+    if (!pendingRestore_.empty()) {
+      const std::vector<std::wstring> urls = pendingRestore_;
+      pendingRestore_.clear();
+      ReplaceTabs(urls);
+    }
+    return;
+  }
+  if (msg == L"f4:discard") {
+    pendingRestore_.clear();
+    DeleteFileW(Paths().session.c_str());
+    ReplaceTabs({Utf8ToWide(cfg_.homepage)});
+    return;
+  }
+  if (msg.rfind(L"f4:dl:", 0) == 0) {
+    const std::wstring rest = msg.substr(6);
+    const size_t colon = rest.find(L':');
+    if (colon != std::wstring::npos) {
+      const std::wstring action = rest.substr(0, colon);
+      const std::wstring path = rest.substr(colon + 1);
+      for (auto& [opPath, operation] : downloadOps_) {
+        if (lstrcmpiW(opPath.c_str(), path.c_str()) != 0 || !operation) continue;
+        if (action == L"pause") {
+          operation->Pause();
+          SetDownloadState(path, "paused");
+        } else if (action == L"resume") {
+          operation->Resume();
+          SetDownloadState(path, "in progress");
+        } else if (action == L"cancel") {
+          operation->Cancel();
+          SetDownloadState(path, "cancelled");
+        }
+        break;
+      }
+      if (Tab* tab = FindTab(tabId)) {
+        if (f4::InternalPage(WideToUtf8(tab->url)) == "downloads") Navigate(*tab, tab->url);
+      }
+    }
+    return;
+  }
+  if (msg.rfind(L"f4:clearsite:", 0) == 0) {
+    const std::wstring host = msg.substr(14);
+    ClearCookiesForHost(host);
+    if (Tab* tab = FindTab(tabId)) PostNotice(*tab, L"Cookies cleared for " + host);
+    return;
+  }
+  if (msg.rfind(L"f4:forget:", 0) == 0) {
+    if (cfg_.AddForgetSite(WideToUtf8(msg.substr(10)))) SaveConfig();
+    if (Tab* tab = FindTab(tabId)) {
+      if (f4::InternalPage(WideToUtf8(tab->url)) == "settings") Navigate(*tab, tab->url);
+    }
+    return;
+  }
+  if (msg.rfind(L"f4:forgetdel:", 0) == 0) {
+    if (cfg_.RemoveForgetSite(WideToUtf8(msg.substr(13)))) SaveConfig();
+    if (Tab* tab = FindTab(tabId)) {
+      if (f4::InternalPage(WideToUtf8(tab->url)) == "settings") Navigate(*tab, tab->url);
+    }
     return;
   }
   if (msg == L"f4:clearcookies") {
@@ -831,6 +971,7 @@ void MainWindow::ShowMainMenu() {
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings");
   AppendMenuW(menu, MF_STRING, kCmdAbout, L"About For4er");
+  AppendMenuW(menu, MF_STRING, kCmdCheckUpdates, L"Check for updates");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING | (gameActive_ ? MF_CHECKED : 0), kCmdGameMode, L"Game mode");
   AppendMenuW(menu, MF_STRING, kCmdZoomReset, L"Reset zoom");

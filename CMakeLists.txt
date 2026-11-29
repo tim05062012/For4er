@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(For4er VERSION 1.0.5 LANGUAGES CXX)
+project(For4er VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +38,7 @@ add_library(f4core STATIC
   src/core/bookmarks.cpp
   src/core/downloads.cpp
   src/core/sites.cpp
+  src/core/update.cpp
   src/core/steam.cpp
   src/core/tabs.cpp
 )
@@ -57,7 +58,9 @@ add_executable(for4er WIN32
   src/win/MainWindow.Find.cpp
   src/win/MainWindow.History.cpp
   src/win/MainWindow.Bookmarks.cpp
+  src/win/Image.cpp
   src/win/SteamScan.cpp
+  src/win/Update.cpp
   src/win/WebHost.cpp
   src/win/InternalPages.cpp
   src/win/ProcStats.cpp
@@ -71,8 +74,8 @@ add_executable(for4er WIN32
 target_include_directories(for4er PRIVATE ${F4_WEBVIEW2_INCLUDE} ${CMAKE_SOURCE_DIR}/assets)
 target_link_libraries(for4er PRIVATE
   f4core
-  user32 gdi32 shell32 shlwapi dwmapi ole32 oleaut32 uuid
-  advapi32 comctl32 psapi
+  user32 gdi32 gdiplus shell32 shlwapi dwmapi ole32 oleaut32 uuid
+  advapi32 comctl32 psapi winhttp
 )
 target_compile_definitions(for4er PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(for4er PRIVATE -Wall -Wextra -Wno-unused-parameter

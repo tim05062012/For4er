@@ -10,6 +10,7 @@
 
 #include "core/downloads.h"
 #include "core/format.h"
+#include "core/order.h"
 #include "core/sites.h"
 #include "core/tabs.h"
 #include "core/url.h"
@@ -178,6 +179,11 @@ bool MainWindow::CreateNativeWindow() {
   LoadHistory();
   LoadBookmarks();
   LoadDownloads();
+
+  const std::wstring marker = Paths().dataRoot + L"\\.running";
+  uncleanStart_ = !selftest_ && FileExists(marker);
+  if (!selftest_) WriteFileUtf8(marker, "running");
+
   Layout();
   CreateEnvironment();
   return true;
@@ -293,6 +299,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case kCmdAbout: OpenInternalPage(L"for4er://about"); return 0;
         case kCmdGameMode: ToggleManualGameMode(); return 0;
         case kCmdZoomReset: AdjustZoom(0.0); return 0;
+        case kCmdCheckUpdates: CheckForUpdates(); return 0;
         case kCmdExit: PostMessageW(hwnd_, WM_CLOSE, 0, 0); return 0;
         case kCmdTabClose: CloseTab(contextTabId_); return 0;
         case kCmdTabDuplicate:
@@ -328,6 +335,15 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
       const int x = static_cast<short>(LOWORD(lp));
       const int y = static_cast<short>(HIWORD(lp));
+      if (dragTabIndex_ >= 0 && (wp & MK_LBUTTON)) {
+        const int dx = x - dragStartX_;
+        if (!draggingTab_ && std::abs(dx) > S(6)) draggingTab_ = true;
+        if (draggingTab_) {
+          dragOffsetX_ = dx;
+          InvalidateChrome();
+          return 0;
+        }
+      }
       const int oldBtn = hoverBtn_, oldTab = hoverTab_, oldClose = hoverClose_;
       const bool oldGame = hoverGame_, oldPlus = hoverPlus_;
       hoverBtn_ = -1;
@@ -368,8 +384,16 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
       }
       for (size_t i = 0; i < tabs_.size(); ++i) {
         if (tabs_[i]->rect.Contains(x, y)) {
-          if (tabs_[i]->closeRect.Contains(x, y)) CloseTab(tabs_[i]->id);
-          else SelectTab(i);
+          if (tabs_[i]->closeRect.Contains(x, y)) {
+            CloseTab(tabs_[i]->id);
+            return 0;
+          }
+          SelectTab(i);
+          dragTabIndex_ = static_cast<int>(i);
+          draggingTab_ = false;
+          dragStartX_ = x;
+          dragOffsetX_ = 0;
+          SetCapture(hwnd_);
           return 0;
         }
       }
@@ -410,6 +434,33 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
       }
       break;
     }
+    case WM_LBUTTONUP: {
+      if (dragTabIndex_ >= 0) {
+        if (draggingTab_ && dragTabIndex_ < static_cast<int>(tabs_.size())) {
+          const int width = std::max(1, tabs_[static_cast<size_t>(dragTabIndex_)]->rect.w);
+          const int steps = dragOffsetX_ / width;
+          int target = dragTabIndex_ + steps;
+          target = std::max(0, std::min(target, static_cast<int>(tabs_.size()) - 1));
+          f4::MoveItem(tabs_, static_cast<size_t>(dragTabIndex_), static_cast<size_t>(target));
+        }
+        if (GetCapture() == hwnd_) ReleaseCapture();
+        dragTabIndex_ = -1;
+        draggingTab_ = false;
+        dragOffsetX_ = 0;
+        Layout();
+        InvalidateChrome();
+        return 0;
+      }
+      return 0;
+    }
+    case WM_CAPTURECHANGED:
+      if (reinterpret_cast<HWND>(lp) != hwnd_ && dragTabIndex_ >= 0) {
+        dragTabIndex_ = -1;
+        draggingTab_ = false;
+        dragOffsetX_ = 0;
+        InvalidateChrome();
+      }
+      return 0;
     case WM_RBUTTONUP: {
       const int x = static_cast<short>(LOWORD(lp));
       const int y = static_cast<short>(HIWORD(lp));
@@ -466,13 +517,18 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                         reinterpret_cast<ICoreWebView2Controller*>(lp));
       if (lp) reinterpret_cast<ICoreWebView2Controller*>(lp)->Release();
       return 0;
+    case kMsgUpdate:
+      HandleUpdateResult(reinterpret_cast<void*>(lp));
+      return 0;
     case WM_DESTROY:
+      if (updateThread_.joinable()) updateThread_.join();
       KillTimer(hwnd_, kTimerGame);
       KillTimer(hwnd_, kTimerMetrics);
       KillTimer(hwnd_, kTimerTick);
       if (!selftest_) SaveSession();
       CloseAllTabs();
       SaveHistory();
+      if (!selftest_) DeleteFileW((Paths().dataRoot + L"\\.running").c_str());
       PostQuitMessage(0);
       return 0;
     default:
@@ -612,6 +668,7 @@ void MainWindow::DrawTabStrip(HDC dc) {
   FillRectColor(dc, strip, palette_.chrome);
 
   for (size_t i = 0; i < tabs_.size(); ++i) {
+    if (draggingTab_ && static_cast<int>(i) == dragTabIndex_) continue;
     const Tab& tab = *tabs_[i];
     const bool active = tab.id == activeId_;
     const RECT r = MakeRect(tab.rect.x, tab.rect.y, tab.rect.w, tab.rect.h);
@@ -627,20 +684,24 @@ void MainWindow::DrawTabStrip(HDC dc) {
     textRect.left += S(12);
     textRect.right -= S(34);
 
-    const std::wstring host = Utf8ToWide(f4::HostOf(WideToUtf8(tab.url)));
-    wchar_t initial = L'\u2022';
-    for (wchar_t c : host) {
-      if (std::iswalnum(c)) {
-        initial = static_cast<wchar_t>(std::towupper(c));
-        break;
-      }
-    }
     const RECT tile =
         MakeRect(textRect.left, r.top + ((r.bottom - r.top) - S(16)) / 2, S(16), S(16));
-    FillRound(dc, tile, S(4),
-              ToColor(f4::ColorForText(host.empty() ? WideToUtf8(tab.url) : WideToUtf8(host))));
-    TextIn(dc, fontSmall_, RGB(255, 255, 255), std::wstring(1, initial), tile,
-           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (tab.favicon) {
+      DrawIconEx(dc, tile.left, tile.top, tab.favicon, S(16), S(16), 0, nullptr, DI_NORMAL);
+    } else {
+      const std::wstring host = Utf8ToWide(f4::HostOf(WideToUtf8(tab.url)));
+      wchar_t initial = L'\u2022';
+      for (wchar_t c : host) {
+        if (std::iswalnum(c)) {
+          initial = static_cast<wchar_t>(std::towupper(c));
+          break;
+        }
+      }
+      FillRound(dc, tile, S(4),
+                ToColor(f4::ColorForText(host.empty() ? WideToUtf8(tab.url) : WideToUtf8(host))));
+      TextIn(dc, fontSmall_, RGB(255, 255, 255), std::wstring(1, initial), tile,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
     textRect.left += S(22);
 
     std::wstring title = tab.title.empty() ? L"New tab" : tab.title;
@@ -664,6 +725,20 @@ void MainWindow::DrawTabStrip(HDC dc) {
       SelectObject(dc, oldPen);
       DeleteObject(pen);
     }
+  }
+
+  if (draggingTab_ && dragTabIndex_ >= 0 &&
+      dragTabIndex_ < static_cast<int>(tabs_.size())) {
+    const Tab& tab = *tabs_[static_cast<size_t>(dragTabIndex_)];
+    const int x = tab.rect.x + dragOffsetX_;
+    const RECT floating = MakeRect(x, tab.rect.y, tab.rect.w, tab.rect.h);
+    FillRound(dc, floating, S(10), palette_.tabActive);
+    StrokeRound(dc, floating, S(10), palette_.accent, std::max(1, S(1)));
+    RECT label = floating;
+    label.left += S(12);
+    label.right -= S(12);
+    TextIn(dc, fontBold_, palette_.text, tab.title.empty() ? L"New tab" : tab.title, label,
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
   }
 
   if (hoverPlus_) FillRound(dc, MakeRect(plusRect_.x, plusRect_.y, plusRect_.w, plusRect_.h),
