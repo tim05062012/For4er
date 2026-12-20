@@ -51,6 +51,14 @@ void MainWindow::CreateEnvironment() {
     InvalidateChrome();
     return;
   }
+  if (api_.RuntimeVersion() == L"unknown") {
+    lastError_ =
+        L"Microsoft Edge WebView2 Runtime is not installed.\n"
+        L"Get it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and run For4er again.";
+    if (selftest_) FinishSelftest(false, L"webview2-runtime-missing");
+    InvalidateChrome();
+    return;
+  }
 
   envHandler_ = MakeHandler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
       iid::ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,

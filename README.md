@@ -2,7 +2,7 @@
 
 <img src="assets/for4er.png" width="72" height="72" alt="For4er icon">
 
-**A browser for people who play games.** Windows x64, v2.0.0.
+**A browser for people who play games.** Windows x64, v2.0.1.
 
 For4er is not a gaming skin. There is no RGB chrome, no news feed, no store, no promo
 popup, no account, no sync nag, no telemetry, and no fake "RAM limiter" dial. It is a

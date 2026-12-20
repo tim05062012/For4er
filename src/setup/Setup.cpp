@@ -248,6 +248,30 @@ std::wstring SelfPath() {
   return std::wstring(buf, n);
 }
 
+// For4er renders with the WebView2 runtime; older Windows 10 machines may not have it.
+bool WebView2RuntimePresent() {
+  static const struct {
+    HKEY root;
+    const wchar_t* key;
+  } kLocations[] = {
+      {HKEY_LOCAL_MACHINE,
+       L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"},
+      {HKEY_LOCAL_MACHINE,
+       L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"},
+      {HKEY_CURRENT_USER,
+       L"Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"},
+  };
+  for (const auto& location : kLocations) {
+    wchar_t version[64]{};
+    DWORD size = sizeof(version);
+    if (RegGetValueW(location.root, location.key, L"pv", RRF_RT_REG_SZ, nullptr, version, &size) ==
+            ERROR_SUCCESS &&
+        version[0] != 0 && wcscmp(version, L"0.0.0.0") != 0)
+      return true;
+  }
+  return false;
+}
+
 bool Install(const Options& o, std::wstring* status) {
   const std::wstring dir = o.dir.empty() ? DefaultInstallDir() : o.dir;
   Log(L"install start: dir=" + dir + L" shortcuts=" + (o.noShortcuts ? L"0" : L"1") +
@@ -341,6 +365,7 @@ enum : int {
   kCtlInstall = 1005,
   kCtlClose = 1006,
   kCtlStatus = 1007,
+  kCtlGetWebView2 = 1008,
 };
 
 struct UiState {
@@ -414,6 +439,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g.status = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS, 20, 240,
                                  470, 24, hwnd, reinterpret_cast<HMENU>(kCtlStatus), inst, nullptr);
 
+      if (!WebView2RuntimePresent()) {
+        CreateWindowExW(0, L"BUTTON", L"Download WebView2", WS_CHILD | WS_VISIBLE, 20, 196, 150, 32,
+                        hwnd, reinterpret_cast<HMENU>(kCtlGetWebView2), inst, nullptr);
+        SetWindowTextW(g.status,
+                       L"WebView2 Runtime not found - For4er needs it. Click Download WebView2.");
+      }
+
       HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
       HFONT title = CreateFontW(-22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -430,6 +462,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const int id = LOWORD(wp);
       if (id == kCtlInstall && !g_ui.done) DoInstall(hwnd);
       else if (id == kCtlClose) DestroyWindow(hwnd);
+      else if (id == kCtlGetWebView2)
+        ShellExecuteW(hwnd, L"open", L"https://go.microsoft.com/fwlink/p/?LinkId=2124703", nullptr,
+                      nullptr, SW_SHOWNORMAL);
       return 0;
     }
     case WM_CLOSE:
@@ -524,6 +559,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   }
 
   if (o.silent) {
+    if (!WebView2RuntimePresent()) Log(L"warning: WebView2 runtime not found");
     std::wstring status;
     const bool ok = Install(o, &status);
     CoUninitialize();

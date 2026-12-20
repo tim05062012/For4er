@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(For4er VERSION 2.0.0 LANGUAGES CXX)
+project(For4er VERSION 2.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +84,9 @@ target_link_libraries(for4er PRIVATE
 target_compile_definitions(for4er PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(for4er PRIVATE -Wall -Wextra -Wno-unused-parameter
   -Wno-missing-field-initializers -Wno-unknown-pragmas)
+# Ship zero non-system DLLs: the LLVM-MinGW runtime (libc++, libunwind) must be linked in,
+# otherwise a clean machine fails with "libc++.dll not found".
+target_link_options(for4er PRIVATE -static)
 
 add_custom_command(TARGET for4er POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${F4_WEBVIEW2_DLL} $<TARGET_FILE_DIR:for4er>)
@@ -119,6 +122,7 @@ if(WIN32)
   )
   target_compile_definitions(for4er_setup PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(for4er_setup PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-unknown-pragmas)
+  target_link_options(for4er_setup PRIVATE -static)
 endif()
 
 # ---------------------------------------------------------------- tests
@@ -139,6 +143,12 @@ if(WIN32 AND TARGET for4er)
                      ${CMAKE_SOURCE_DIR}/scripts/test-install.ps1
                      -Setup $<TARGET_FILE:for4er_setup>)
     set_tests_properties(setup_roundtrip PROPERTIES TIMEOUT 120)
+
+    add_test(NAME no_external_dlls
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
+                     ${CMAKE_SOURCE_DIR}/scripts/check-imports.ps1
+                     -Files "$<TARGET_FILE:for4er>,$<TARGET_FILE:for4er_setup>")
+    set_tests_properties(no_external_dlls PROPERTIES TIMEOUT 60)
   endif()
 
   add_test(NAME portable_paths

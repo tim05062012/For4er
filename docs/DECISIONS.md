@@ -79,4 +79,21 @@ Built on ADR 0012:
 Rejected for this release: a curated extension catalog (needs the API-coverage spike
 first), CRX unpacking (needs a zip/CRX parser), and multi-window (a separate project).
 
+## 0014 — Static C++ runtime; the installer checks WebView2
+
+**Status:** accepted (2026-11-29)
+
+A clean machine could not start For4er 2.0.0: PE imports included `libc++.dll` and
+`libunwind.dll` from the LLVM-MinGW toolchain. Every executable now links with `-static`,
+so the only non-system dependencies are the UCRT API sets (part of Windows 10+) and
+`WebView2Loader.dll` (shipped next to the exe / embedded in the setup).
+
+A CI test (`scripts/check-imports.ps1`, ctest `no_external_dlls`) inspects PE imports and
+fails on libc++/libunwind/libgcc/libstdc++/libwinpthread/vcruntime. The installer probes the
+WebView2 Runtime registration and offers the official download when it is missing; the app
+shows the same link if the runtime is absent.
+
+Rejected: shipping the MinGW runtime DLLs next to the exe (more files, version skew, and the
+installer embeds only two payloads).
+
 

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-For4er — a browser for gamers. v2.0.0, Windows x64. Native Win32 shell + WebView2
+For4er — a browser for gamers. v2.0.1, Windows x64. Native Win32 shell + WebView2
 (Chromium) rendering. Not CEF: see `docs/DECISIONS.md` (no MSVC on the build host, and the
 WebView2 runtime is already present, so the binary stays ~0.4 MB).
 
@@ -60,6 +60,13 @@ uninstall into a temp dir) and `portable_paths` (marker file switches storage to
   (it re-encodes and mangles non-ASCII UI strings); use the editor tools.
 - GDI+ on MinGW needs `<propidl.h>` **before** `<gdiplus.h>` or `PROPID` is undefined.
   `src/win/Image.cpp` already does this; keep the order.
+- Link every executable with `-static`. LLVM-MinGW otherwise imports `libc++.dll` and
+  `libunwind.dll`, which do not exist on user machines (the 2.0.0 install failure). The
+  `no_external_dlls` ctest inspects PE imports and fails on any compiler runtime DLL; do not
+  remove the `target_link_options(... -static)` lines.
+- The installer probes the WebView2 Runtime registration (`EdgeUpdate\Clients\{F3017226-…}`)
+  and offers the official download link when it is missing; the app shows the same link if
+  the runtime is absent.
 - The icon is compiled in: `assets/for4er.rc.in` is configured into the build tree with an
   absolute path to `assets/for4er.ico`, and `src/win/Resources.h` holds `IDI_FOR4ER`.
 - The installer embeds the built binary and loader as RCDATA. `setup_payload.rc` is
